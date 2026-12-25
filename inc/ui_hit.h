@@ -21,7 +21,13 @@ int Ui_Music_Zone(int x,int y);
 //视频底部菜单（360~479）：0 上一部 1 下一部 2 暂停继续 3 退出 4 快进5秒 5 音量- 6 音量+ 7 列表，-1 无效
 int Ui_Video_Zone(int x,int y);
 
-//列表页（音乐/视频共用）：0~5 行号，9 表示顶部右侧返回按钮，-1 无效
+//列表页（音乐/视频共用）：0~5 行号；顶部栏 10 上一页(x<120)、11 下一页(560~659)、9 返回(>=660)；-1 无效
 int Ui_List_Zone(int x,int y);
+
+//图库九宫格（分页）：顶部栏 10 上一页、11 下一页、9 返回；下面 3x3 格子 0~8；-1 无效
+int Ui_GalleryGrid_Zone(int x,int y);
+
+//图库查看页右上角返回按钮（680~799, 6~49），命中返回 1，否则 0
+int Ui_Gallery_View_Back(int x,int y);
 
 #endif

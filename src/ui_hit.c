@@ -121,6 +121,24 @@ int Ui_Video_Zone(int x,int y)
     return 4 + col;//第二行：4 快进5秒 5 音量- 6 音量+ 7 列表
 }
 
+//顶部列表/九宫格栏：10 上一页，11 下一页，9 返回
+static int ui_header_zone(int x)
+{
+    if(x < 120)
+    {
+        return 10;
+    }
+    if(x >= 560 && x < 660)
+    {
+        return 11;
+    }
+    if(x >= 660)
+    {
+        return 9;
+    }
+    return -1;
+}
+
 //列表页（音乐/视频共用）：顶部60像素标题栏，下面6行各70像素
 int Ui_List_Zone(int x,int y)
 {
@@ -130,11 +148,7 @@ int Ui_List_Zone(int x,int y)
     }
     if(y < 60)
     {
-        if(x >= 660)
-        {
-            return 9;//返回按钮
-        }
-        return -1;
+        return ui_header_zone(x);
     }
 
     int row = (y - 60) / 70;
@@ -143,6 +157,58 @@ int Ui_List_Zone(int x,int y)
         return -1;
     }
     return row;
+}
+
+//图库九宫格（分页）：顶部60像素栏，下面3x3格子
+int Ui_GalleryGrid_Zone(int x,int y)
+{
+    if(ui_point_valid(x,y) == 0)
+    {
+        return -1;
+    }
+    if(y < 60)
+    {
+        return ui_header_zone(x);
+    }
+
+    int col;
+    if(x < 266)
+    {
+        col = 0;
+    }
+    else if(x < 532)
+    {
+        col = 1;
+    }
+    else
+    {
+        col = 2;
+    }
+
+    int row;
+    if(y < 200)
+    {
+        row = 0;
+    }
+    else if(y < 340)
+    {
+        row = 1;
+    }
+    else
+    {
+        row = 2;
+    }
+    return row * 3 + col;
+}
+
+//图库查看页右上角返回按钮
+int Ui_Gallery_View_Back(int x,int y)
+{
+    if(x >= 680 && x < 800 && y >= 6 && y < 50)
+    {
+        return 1;
+    }
+    return 0;
 }
 
 int Ui_PictureGrid_Zone(int x,int y)

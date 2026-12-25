@@ -4,6 +4,7 @@
 #include "video.h"
 #include "plane_war.h"
 #include "hrd.h"
+#include "gallery.h"
 #include "ui_hit.h"
 
 //实用工具二级菜单：音乐 / 视频 / 图片 / 返回
@@ -69,15 +70,15 @@ int picture_menu_run(void)
         }
 
         zone = Ui_Grid2x2_Zone(x,y);
-        if(zone == 0)//左上：单图浏览
+        if(zone == 0)//左上：单图浏览（动态扫描相册，任意尺寸BMP）
         {
             printf("单图浏览\n");
-            picture_bmp_browse();
+            gallery_view_run(0);
         }
-        else if(zone == 1)//右上：多图预览
+        else if(zone == 1)//右上：多图预览（九宫格分页）
         {
             printf("多图预览\n");
-            picture_bmp_grid();
+            gallery_grid_run();
         }
         else if(zone == 2)//左下：幻灯片
         {
