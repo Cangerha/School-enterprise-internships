@@ -4,11 +4,9 @@
 
 int main()
 {
-    //0.开机动画
-    picture_bmp_show("/root/project/boot1.bmp");
-    sleep(1);
-    picture_bmp_show("/root/project/boot2.bmp");
-    sleep(1);
+    //0.开机动画（文字扫光）
+    picture_bmp_shine("/root/project/boot1.bmp",1);
+    picture_bmp_shine("/root/project/boot2.bmp",1);
 
     //0.登录界面
     picture_bmp_show("/root/project/login.bmp");

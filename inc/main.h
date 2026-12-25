@@ -18,6 +18,7 @@
 
 //函数声明
 int picture_bmp_show(char *pathname);
+int picture_bmp_shine(char *pathname,int rounds);
 int Get_Touch_Data(int *x,int *y);
 int Get_Touch_Swipe(void);
 int Get_Touch_Gesture(void);
