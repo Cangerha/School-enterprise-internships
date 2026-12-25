@@ -5,8 +5,14 @@ int music_run(void)
     int x = 0,y = 0;
     int state = 0;//0=未播放 1=播放中 2=暂停中
 
+    system("killall -9 mplayer 2>/dev/null");//进入前先关闭已有的播放器
+
     //显示四宫格操作界面
-    picture_bmp_show("/root/project/music.bmp");
+    if(picture_bmp_show("/root/project/music.bmp") != 0)
+    {
+        printf("音乐界面显示失败了\n");
+        return -1;
+    }
 
     while(1)
     {
@@ -14,6 +20,10 @@ int music_run(void)
         if(state == 1 && system("pidof mplayer >/dev/null 2>&1") != 0)
         {
             state = 0;
+            if(picture_bmp_show("/root/project/music.bmp") != 0)
+            {
+                printf("音乐界面显示失败了\n");
+            }
         }
 
         if(Get_Touch_Data(&x,&y) != 0)
@@ -29,12 +39,14 @@ int music_run(void)
                 system("killall -9 mplayer 2>/dev/null");//先关闭已有的播放器
                 system("mplayer /root/project/1.mp3 &");//&表示后台播放
                 state = 1;
+                picture_bmp_show("/root/project/music_play.bmp");
                 printf("开始播放\n");
             }
             else if(state == 2)
             {
                 system("killall -18 mplayer");//继续播放
                 state = 1;
+                picture_bmp_show("/root/project/music_play.bmp");
                 printf("继续播放\n");
             }
             else
@@ -48,6 +60,7 @@ int music_run(void)
             {
                 system("killall -SIGSTOP mplayer");//暂停mplayer
                 state = 2;
+                picture_bmp_show("/root/project/music_pause.bmp");
                 printf("暂停播放\n");
             }
             else
@@ -61,6 +74,7 @@ int music_run(void)
             {
                 system("killall -18 mplayer");//继续播放mplayer
                 state = 1;
+                picture_bmp_show("/root/project/music_play.bmp");
                 printf("继续播放\n");
             }
             else

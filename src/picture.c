@@ -225,7 +225,11 @@ int picture_bmp_browse(void)
 
     //进入浏览界面先显示第一张图片
     sprintf(buf, "/root/project/%d.bmp", num);
-    picture_bmp_show(buf);
+    if(picture_bmp_show(buf) != 0)
+    {
+        printf("相册图片显示失败了：%s\n", buf);
+        return -1;
+    }
 
     while(1)
     {
@@ -244,7 +248,11 @@ int picture_bmp_browse(void)
                 num = 1;
             }
             sprintf(buf , "/root/project/%d.bmp" , num );//拼接路径名
-            picture_bmp_show(buf);//显示图片
+            if(picture_bmp_show(buf) != 0)//显示图片
+            {
+                printf("相册图片显示失败了：%s\n", buf);
+                return -1;
+            }
         }
         else if(gesture == GESTURE_RIGHT)//右滑：上一张
         {
@@ -255,7 +263,11 @@ int picture_bmp_browse(void)
                 num = 3;
             }
             sprintf(buf , "/root/project/%d.bmp" , num );//拼接路径名
-            picture_bmp_show(buf);//显示图片
+            if(picture_bmp_show(buf) != 0)//显示图片
+            {
+                printf("相册图片显示失败了：%s\n", buf);
+                return -1;
+            }
         }
         else if(gesture == GESTURE_UP)//上滑：退出浏览
         {
