@@ -8,7 +8,9 @@
 #include "strutil.h"
 #include "gallery.h"
 
+#ifndef GALLERY_DIR
 #define GALLERY_DIR   "/root/project/photos"
+#endif
 #define GALLERY_MAX   99
 #define VIEW_AREA_X   0
 #define VIEW_AREA_Y   0
@@ -511,7 +513,7 @@ int gallery_view_run(int start_index)
 
     if(gallery_load(gallery_files[idx],&img) != 0)
     {
-        char detail[140];
+        char detail[160];
         snprintf(detail,sizeof(detail),"CANNOT OPEN: %s",gallery_files[idx]);
         gallery_message_screen(touch_fd,"IMAGE ERROR",detail);
         close(touch_fd);
@@ -623,7 +625,7 @@ int gallery_view_run(int start_index)
                         }
                         if(gallery_load(gallery_files[idx],&img) != 0)
                         {
-                            char detail[140];
+                            char detail[160];
                             snprintf(detail,sizeof(detail),"CANNOT OPEN: %s",gallery_files[idx]);
                             gallery_message_screen(touch_fd,"IMAGE ERROR",detail);
                             close(touch_fd);

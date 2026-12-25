@@ -44,6 +44,8 @@ static int video_src_h = 0;
 static int video_src_index = -1;
 static double video_seek_hold_pos = 0.0;
 static long long video_seek_hold_until = 0;
+//暂停状态下拖动进度/切换全屏旋转时，临时让播放器处理指令后再次暂停的截止时间
+static long long video_pause_resume_deadline = 0;
 
 static const double video_speeds[4] = { 1.0, 1.5, 2.0, 0.5 };
 
@@ -143,7 +145,8 @@ static void Video_GetSourceSize(const char *path,int *w,int *h)
 
     *w = 16;
     *h = 9;
-    snprintf(cmd,sizeof(cmd),"mplayer -identify -frames 0 \"%s\" 2>/dev/null",path);
+    //-ao null -vo null：只读取文件信息，避免和正在播放的 mplayer 抢占音频/显示设备
+    snprintf(cmd,sizeof(cmd),"mplayer -identify -frames 0 -ao null -vo null \"%s\" 2>/dev/null",path);
     fp = popen(cmd,"r");
     if(fp == NULL)
     {
@@ -239,12 +242,26 @@ static void Video_ApplyVolume(void)
 static void Video_ApplySpeed(void)
 {
     char cmd[32];
-    if(video_speed == 1.0)
-    {
-        return;
-    }
+    //即使回到 1.0X 也要发送，才能把之前 0.5X/1.5X 的速度改回来
     sprintf(cmd,"speed_set %.2f\n",video_speed);
     MPlayer_Send(&video_ctl,cmd);
+}
+
+//此版 mplayer 的 FIFO pause 指令实测不能停住播放，改用信号暂停/恢复进程
+static void Video_PausePlayer(void)
+{
+    if(video_ctl.pid > 0 && MPlayer_Alive(&video_ctl))
+    {
+        kill(video_ctl.pid,SIGSTOP);
+    }
+}
+
+static void Video_ResumePlayer(void)
+{
+    if(video_ctl.pid > 0 && MPlayer_Alive(&video_ctl))
+    {
+        kill(video_ctl.pid,SIGCONT);
+    }
 }
 
 static void Video_SeekTo(double seconds)
@@ -271,6 +288,11 @@ static void Video_SeekTo(double seconds)
     video_seek_hold_pos = seconds;
     video_seek_hold_until = video_now_ms() + 300;
     MPlayer_QueryPos(&video_ctl);
+    if(video_state == 2 && video_ctl.pid > 0 && MPlayer_Alive(&video_ctl))
+    {
+        video_pause_resume_deadline = video_now_ms() + 180;
+        Video_ResumePlayer();
+    }
 }
 
 static void Video_SeekBy(int delta)
@@ -291,6 +313,11 @@ static void Video_SeekBy(int delta)
     video_seek_hold_pos = target;
     video_seek_hold_until = video_now_ms() + 300;
     MPlayer_QueryPos(&video_ctl);
+    if(video_state == 2 && video_ctl.pid > 0 && MPlayer_Alive(&video_ctl))
+    {
+        video_pause_resume_deadline = video_now_ms() + 180;
+        Video_ResumePlayer();
+    }
 }
 
 //启动当前视频；start_pos>0 时从该位置开始（全屏/旋转切换后恢复位置用）
@@ -334,6 +361,7 @@ static int Video_StartAt(double start_pos,int preserve_pause)
         return -1;
     }
 
+    video_pause_resume_deadline = 0;
     Video_ApplyVolume();
     Video_ApplySpeed();
     if(start_pos > 0.2)
@@ -344,12 +372,13 @@ static int Video_StartAt(double start_pos,int preserve_pause)
         video_seek_hold_pos = start_pos;
         video_seek_hold_until = video_now_ms() + 300;
     }
-    if(preserve_pause && video_state == 2)
-    {
-        MPlayer_Send(&video_ctl,"pause\n");//新播放器默认播放，发一次 pause 恢复暂停状态
-    }
     MPlayer_QueryLength(&video_ctl);
     MPlayer_QueryPos(&video_ctl);
+    if(preserve_pause && video_state == 2)
+    {
+        //暂停状态切换全屏/旋转等：让新播放器短暂运行以处理 seek 和查询，再恢复暂停
+        video_pause_resume_deadline = video_now_ms() + 250;
+    }
     return 0;
 }
 
@@ -594,6 +623,7 @@ int video_run(void)
     video_src_h = 0;
     video_src_index = -1;
     video_seek_hold_until = 0;
+    video_pause_resume_deadline = 0;
     Video_LoadVolume();
 
     if(MPlayer_Init(&video_ctl,VIDEO_FIFO,VIDEO_LOG,VIDEO_PIDFILE) != 0)
@@ -763,17 +793,37 @@ int video_run(void)
                     {
                         if(video_state == 1)
                         {
-                            MPlayer_Send(&video_ctl,"pause\n");
+                            Video_PausePlayer();
                             video_state = 2;
+                            video_pause_resume_deadline = 0;
                             need_redraw = 1;
                             printf("暂停播放\n");
                         }
                         else if(video_state == 2)
                         {
-                            MPlayer_Send(&video_ctl,"pause\n");
-                            video_state = 1;
-                            need_redraw = 1;
-                            printf("继续播放\n");
+                            if(video_ctl.pid > 0 && MPlayer_Alive(&video_ctl))
+                            {
+                                Video_ResumePlayer();
+                                video_state = 1;
+                                video_pause_resume_deadline = 0;
+                                last_query_ms = 0;
+                                need_redraw = 1;
+                                printf("继续播放\n");
+                            }
+                            else
+                            {
+                                //暂停期间播放器已经结束，自动切到下一部
+                                video_current = (video_current + 1) % video_count;
+                                video_state = 1;
+                                if(Video_StartAt(0.0,0) == 0)
+                                {
+                                    start_delay = 50;
+                                }
+                                last_query_ms = 0;
+                                last_redraw_sec = -1;
+                                need_redraw = 1;
+                                printf("开始播放\n");
+                            }
                         }
                     }
                     else if(zone == 3)//快退5秒
@@ -860,6 +910,7 @@ int video_run(void)
                         {
                             kill(video_ctl.pid,SIGSTOP);//暂停播放器进程，避免视频画面覆盖列表
                         }
+                        video_pause_resume_deadline = 0;//列表期间保持停住
                         usleep(50000);
                         int page = video_current / VIDEO_LIST_ROWS;
                         int pick = Video_List_Show(&page);
@@ -886,13 +937,14 @@ int video_run(void)
                         }
                         else//返回播放页
                         {
-                            //先清掉列表画面，再恢复播放器进程
+                            //先清掉列表画面；只有原本在播放才恢复进程，暂停状态保持停住
                             Draw_Clear(0x000000);
                             Draw_BlitFull();
-                            if(MPlayer_Alive(&video_ctl))
+                            if(video_state == 1 && MPlayer_Alive(&video_ctl))
                             {
                                 kill(video_ctl.pid,SIGCONT);
                             }
+                            last_query_ms = 0;
                             last_redraw_sec = -1;
                             need_redraw = 1;
                         }
@@ -914,15 +966,23 @@ int video_run(void)
         //读取 mplayer 状态并定时查询进度
         MPlayer_ReadStatus(&video_ctl);
         long long now_ms = video_now_ms();
-        if(now_ms - last_query_ms >= 200)
+
+        //暂停时临时恢复用于处理 seek，到时间后再停住
+        if(video_state == 2 && video_pause_resume_deadline > 0 && now_ms >= video_pause_resume_deadline)
         {
-            if(video_state != 0 && MPlayer_Alive(&video_ctl))
+            Video_PausePlayer();
+            video_pause_resume_deadline = 0;
+        }
+
+        //只在播放中（或暂停处理 seek 的短暂窗口）查询进度
+        long long query_gap = (video_state == 2) ? 100 : 200;
+        int want_query = (video_state == 1) || (video_state == 2 && video_pause_resume_deadline > 0);
+        if(want_query && now_ms - last_query_ms >= query_gap && MPlayer_Alive(&video_ctl))
+        {
+            MPlayer_QueryPos(&video_ctl);
+            if(!video_ctl.have_length)
             {
-                MPlayer_QueryPos(&video_ctl);
-                if(!video_ctl.have_length)
-                {
-                    MPlayer_QueryLength(&video_ctl);
-                }
+                MPlayer_QueryLength(&video_ctl);
             }
             last_query_ms = now_ms;
         }

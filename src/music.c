@@ -3,6 +3,7 @@
 #include <dirent.h>
 #include <time.h>
 #include <stdlib.h>
+#include <signal.h>
 #include "draw.h"
 #include "ui_touch.h"
 #include "ui_hit.h"
@@ -34,6 +35,8 @@ static int music_volume = 100;
 static int music_mode = 0;//0 顺序循环 1 单曲循环 2 随机
 static int music_state = 0;//0 未播放 1 播放中 2 暂停中
 static MPlayerCtl music_ctl;
+//暂停状态下拖动进度时，临时恢复播放器处理 seek 后再次暂停的截止时间
+static long long music_pause_resume_deadline = 0;
 
 //扫描 /root/project/music 下的 .mp3 并按文件名自然排序
 int Scan_Music(void)
@@ -133,13 +136,52 @@ static void Music_ApplyVolume(void)
 
 static void Music_QueryNow(void)
 {
-    if(music_state != 0 && MPlayer_Alive(&music_ctl))
+    if(music_state == 1 && MPlayer_Alive(&music_ctl))
     {
         MPlayer_QueryPos(&music_ctl);
         if(!music_ctl.have_length)
         {
             MPlayer_QueryLength(&music_ctl);
         }
+    }
+}
+
+//此版 mplayer 的 FIFO pause 指令实测不能停住播放，改用信号暂停/恢复进程
+static void Music_PausePlayer(void)
+{
+    if(music_ctl.pid > 0 && MPlayer_Alive(&music_ctl))
+    {
+        kill(music_ctl.pid,SIGSTOP);
+    }
+}
+
+static void Music_ResumePlayer(void)
+{
+    if(music_ctl.pid > 0 && MPlayer_Alive(&music_ctl))
+    {
+        kill(music_ctl.pid,SIGCONT);
+    }
+}
+
+//按当前循环模式算出下一首曲目
+static void Music_NextByMode(void)
+{
+    if(music_mode == 1)//单曲循环
+    {
+        //保持当前曲目
+    }
+    else if(music_mode == 2 && music_count > 1)//随机
+    {
+        int next = music_current;
+        while(next == music_current)
+        {
+            next = rand() % music_count;
+        }
+        music_current = next;
+    }
+    else//顺序循环
+    {
+        music_current = (music_current + 1) % music_count;
     }
 }
 
@@ -171,6 +213,12 @@ static void Music_SeekTo(double seconds)
     music_seek_hold_pos = seconds;
     music_seek_hold_until = music_now_ms() + 300;
     MPlayer_QueryPos(&music_ctl);
+    if(music_state == 2 && music_ctl.pid > 0 && MPlayer_Alive(&music_ctl))
+    {
+        //暂停状态下也要让播放器短暂运行一下，才能处理 seek 指令
+        music_pause_resume_deadline = music_now_ms() + 180;
+        Music_ResumePlayer();
+    }
 }
 
 //开始播放当前选中的音乐并重置启动延时
@@ -192,6 +240,7 @@ static int Music_StartTrack(int *start_delay)
     music_state = 1;
     *start_delay = 40;
     music_seek_hold_until = 0;
+    music_pause_resume_deadline = 0;
     return 0;
 }
 
@@ -554,17 +603,34 @@ int music_run(void)
                         }
                         else if(music_state == 1)
                         {
-                            MPlayer_Send(&music_ctl,"pause\n");
+                            Music_PausePlayer();
                             music_state = 2;
+                            music_pause_resume_deadline = 0;
                             need_redraw = 1;
                             printf("暂停播放\n");
                         }
                         else if(music_state == 2)
                         {
-                            MPlayer_Send(&music_ctl,"pause\n");
-                            music_state = 1;
-                            need_redraw = 1;
-                            printf("继续播放\n");
+                            if(music_ctl.pid > 0 && MPlayer_Alive(&music_ctl))
+                            {
+                                Music_ResumePlayer();
+                                music_state = 1;
+                                music_pause_resume_deadline = 0;
+                                last_query_ms = 0;
+                                need_redraw = 1;
+                                printf("继续播放\n");
+                            }
+                            else
+                            {
+                                //暂停期间播放器已经结束，按循环模式切到下一首
+                                Music_NextByMode();
+                                if(Music_StartTrack(&start_delay) == 0)
+                                {
+                                    last_query_ms = 0;
+                                    need_redraw = 1;
+                                    printf("开始播放\n");
+                                }
+                            }
                         }
                     }
                     else if(zone == 2)//下一首
@@ -650,7 +716,16 @@ int music_run(void)
         //读取 mplayer 返回的位置/时长
         MPlayer_ReadStatus(&music_ctl);
         long long now_ms = music_now_ms();
-        if(now_ms - last_query_ms >= 200)
+
+        //暂停时临时恢复用于处理 seek，到时间后再停住
+        if(music_state == 2 && music_pause_resume_deadline > 0 && now_ms >= music_pause_resume_deadline)
+        {
+            Music_PausePlayer();
+            music_pause_resume_deadline = 0;
+        }
+
+        //只在播放中查询进度，暂停时不发送查询指令
+        if(music_state == 1 && now_ms - last_query_ms >= 200)
         {
             Music_QueryNow();
             last_query_ms = now_ms;
@@ -664,23 +739,7 @@ int music_run(void)
         else if(music_state == 1 && music_ctl.pid > 0 && MPlayer_Alive(&music_ctl) == 0)
         {
             printf("音乐播放结束，自动切换\n");
-            if(music_mode == 1)//单曲循环
-            {
-                //保持当前曲目
-            }
-            else if(music_mode == 2 && music_count > 1)//随机
-            {
-                int next = music_current;
-                while(next == music_current)
-                {
-                    next = rand() % music_count;
-                }
-                music_current = next;
-            }
-            else//顺序循环
-            {
-                music_current = (music_current + 1) % music_count;
-            }
+            Music_NextByMode();
             if(Music_StartTrack(&start_delay) == 0)
             {
                 last_query_ms = 0;
