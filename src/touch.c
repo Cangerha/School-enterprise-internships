@@ -6,6 +6,12 @@
 #define SWIPE_MIN_DISTANCE 200
 #define GESTURE_MIN_DISTANCE 100
 
+//保存最近一次收到的触摸坐标，避免连续点击同一位置时收不到ABS事件
+static int last_x = 0;
+static int last_y = 0;
+static int have_x = 0;
+static int have_y = 0;
+
 //获取一次完整的触摸坐标
 int Get_Touch_Data(int *x,int *y)
 {
@@ -16,9 +22,6 @@ int Get_Touch_Data(int *x,int *y)
         printf("打开触摸屏文件失败了\n");
         return -1;
     }
-
-    int x_flag = 0;
-    int y_flag = 0;
 
     struct input_event touch_event;
 
@@ -37,21 +40,23 @@ int Get_Touch_Data(int *x,int *y)
         {
             if(touch_event.code == ABS_X)//说明这个数据是X轴坐标
             {
-                *x = touch_event.value*800/1024;
-                x_flag = 1;
+                last_x = touch_event.value*800/1024;
+                have_x = 1;
             }
             else if(touch_event.code == ABS_Y)//说明这个数据是Y轴坐标
             {
-                *y = touch_event.value*480/600;
-                y_flag = 1;
+                last_y = touch_event.value*480/600;
+                have_y = 1;
             }
         }
 
-        //4.等待松手，并且X、Y坐标都收到后结束
+        //4.等待松手，并且之前已经收到过X、Y坐标
         if(touch_event.type == EV_KEY && touch_event.code == BTN_TOUCH && touch_event.value == 0)
         {
-            if(x_flag == 1 && y_flag == 1)
+            if(have_x == 1 && have_y == 1)
             {
+                *x = last_x;
+                *y = last_y;
                 break;
             }
         }
@@ -74,8 +79,6 @@ int Get_Touch_Swipe(void)
         return -1;
     }
 
-    int x = 0;
-    int y = 0;
     int start_x = -1;
 
     struct input_event touch_event;
@@ -95,11 +98,13 @@ int Get_Touch_Swipe(void)
         {
             if(touch_event.code == ABS_X)
             {
-                x = touch_event.value*800/1024;
+                last_x = touch_event.value*800/1024;
+                have_x = 1;
             }
             else if(touch_event.code == ABS_Y)
             {
-                y = touch_event.value*480/600;
+                last_y = touch_event.value*480/600;
+                have_y = 1;
             }
         }
 
@@ -108,12 +113,17 @@ int Get_Touch_Swipe(void)
         {
             if(touch_event.value == 1)//按下
             {
-                start_x = x;
+                if(have_x == 1 && have_y == 1)
+                {
+                    start_x = last_x;
+                }
             }
             else if(touch_event.value == 0)//松手
             {
-                if(start_x >= 0 && start_x < SWIPE_START_MAX && x > SWIPE_END_MIN
-                   && y > 0 && y < 480 && (x - start_x) > SWIPE_MIN_DISTANCE)
+                if(start_x >= 0 && have_x == 1 && have_y == 1
+                   && start_x < SWIPE_START_MAX && last_x > SWIPE_END_MIN
+                   && last_y > 0 && last_y < 480
+                   && (last_x - start_x) > SWIPE_MIN_DISTANCE)
                 {
                     printf("手势滑动成功\n");
                     close(touch_fd);
@@ -136,8 +146,6 @@ int Get_Touch_Gesture(void)
         return -1;
     }
 
-    int x = 0;
-    int y = 0;
     int start_x = -1;
     int start_y = -1;
 
@@ -158,11 +166,13 @@ int Get_Touch_Gesture(void)
         {
             if(touch_event.code == ABS_X)
             {
-                x = touch_event.value*800/1024;
+                last_x = touch_event.value*800/1024;
+                have_x = 1;
             }
             else if(touch_event.code == ABS_Y)
             {
-                y = touch_event.value*480/600;
+                last_y = touch_event.value*480/600;
+                have_y = 1;
             }
         }
 
@@ -171,15 +181,18 @@ int Get_Touch_Gesture(void)
         {
             if(touch_event.value == 1)//按下
             {
-                start_x = x;
-                start_y = y;
+                if(have_x == 1 && have_y == 1)
+                {
+                    start_x = last_x;
+                    start_y = last_y;
+                }
             }
             else if(touch_event.value == 0)//松手
             {
-                if(start_x >= 0 && start_y >= 0)
+                if(start_x >= 0 && start_y >= 0 && have_x == 1 && have_y == 1)
                 {
-                    int dx = x - start_x;
-                    int dy = y - start_y;
+                    int dx = last_x - start_x;
+                    int dy = last_y - start_y;
 
                     //左右滑动切换图片
                     if(abs(dx) > abs(dy) && abs(dx) > GESTURE_MIN_DISTANCE)

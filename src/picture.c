@@ -41,7 +41,7 @@ int picture_bmp_show(char *pathname)
     }
 
     //5.再读取800*480*3字节RGB数据
-    unsigned char bmp_rgb[800*480*3];
+    static unsigned char bmp_rgb[800*480*3];
     if(read(bmp_fd,bmp_rgb,800*480*3) != 800*480*3)
     {
         printf("读取图片数据失败了\n");
@@ -52,7 +52,7 @@ int picture_bmp_show(char *pathname)
     }
 
     //6.将RGB数据转换成ARGB数据
-    int bmp_argb[800*480];
+    static int bmp_argb[800*480];
     //第0个像素点       蓝分量        绿分量               红分量               透明度
     // bmp_argb[0] = bmp_rgb[0] | (bmp_rgb[1] << 8) | (bmp_rgb[2] << 16) | (0x00 << 24);
     // bmp_argb[1] = bmp_rgb[3] | (bmp_rgb[4] << 8) | (bmp_rgb[5] << 16) | (0x00 << 24);
@@ -63,7 +63,7 @@ int picture_bmp_show(char *pathname)
     }
 
     //7.将数据进行上下颠倒
-    int bmp_argb2[800*480];
+    static int bmp_argb2[800*480];
 
     // bmp_argb2[0] = bmp_argb[479*800+0];
     // bmp_argb2[1] = bmp_argb[479*800+1];

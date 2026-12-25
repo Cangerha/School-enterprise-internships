@@ -10,6 +10,12 @@ int music_run(void)
 
     while(1)
     {
+        //如果音乐已经自然播放结束，恢复为未播放状态
+        if(state == 1 && system("pidof mplayer >/dev/null 2>&1") != 0)
+        {
+            state = 0;
+        }
+
         if(Get_Touch_Data(&x,&y) != 0)
         {
             system("killall -9 mplayer 2>/dev/null");
