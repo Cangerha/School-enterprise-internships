@@ -58,50 +58,36 @@ int Ui_Games_Zone(int x,int y)
 }
 
 //九宫格预览：顶部60像素为标题栏，右侧为返回按钮，下面3x3为图片格子
-//音乐主界面：顶部80像素为状态/进度区，下面3x3按钮
+//音乐主界面：y<110 为信息/进度区，下面2行x4列按钮
 int Ui_Music_Zone(int x,int y)
 {
     if(ui_point_valid(x,y) == 0)
     {
         return -1;
     }
-    if(y < 80)
+    if(y < 110)
     {
         return -1;
     }
-
-    int col;
-    if(x < 267)
+    int col = x / 200;
+    if(y < 295)
     {
-        col = 0;
+        return col;//上行：0 上一首 1 播放/暂停 2 下一首 3 循环模式
     }
-    else if(x < 534)
-    {
-        col = 1;
-    }
-    else
-    {
-        col = 2;
-    }
-
-    int row;
-    if(y < 213)
-    {
-        row = 0;
-    }
-    else if(y < 346)
-    {
-        row = 1;
-    }
-    else
-    {
-        row = 2;
-    }
-
-    return row * 3 + col;
+    return 4 + col;//下行：4 音量- 5 音量+ 6 列表 7 退出
 }
 
-//视频底部菜单：380~429为第一行4个按钮，430~479为第二行4个按钮
+//音乐进度条触摸热区
+int Ui_Music_Progress_Zone(int x,int y)
+{
+    if(x >= 10 && x <= 790 && y >= 46 && y <= 92)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+//视频底部菜单：380~429第一行6键，430~479第二行6键，列宽133
 int Ui_Video_Zone(int x,int y)
 {
     if(ui_point_valid(x,y) == 0)
@@ -112,13 +98,26 @@ int Ui_Video_Zone(int x,int y)
     {
         return -1;
     }
-
-    int col = x / 200;
+    int col = x / 133;
+    if(col > 5)
+    {
+        col = 5;
+    }
     if(y < 430)
     {
-        return col;//第一行：0 上一部 1 下一部 2 暂停继续 3 退出
+        return col;//第一行：0 上一部 1 下一部 2 暂停/继续 3 快退5秒 4 快进5秒 5 全屏
     }
-    return 4 + col;//第二行：4 快进5秒 5 音量- 6 音量+ 7 列表
+    return 6 + col;//第二行：6 音量- 7 音量+ 8 倍速 9 旋转 10 列表 11 退出
+}
+
+//视频进度条触摸热区（整行）
+int Ui_Video_Progress_Zone(int x,int y)
+{
+    if(x >= 0 && x < 800 && y >= 340 && y <= 379)
+    {
+        return 1;
+    }
+    return 0;
 }
 
 //顶部列表/九宫格栏：10 上一页，11 下一页，9 返回

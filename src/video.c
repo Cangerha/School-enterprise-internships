@@ -1,36 +1,57 @@
-#define _GNU_SOURCE
 #include "main.h"
 #include <string.h>
 #include <dirent.h>
 #include <signal.h>
 #include <time.h>
+#include <stdlib.h>
+#include "draw.h"
+#include "ui_touch.h"
 #include "ui_hit.h"
+#include "strutil.h"
+#include "mplayer_ctl.h"
 
-#define MAX_VIDEO 20
-#define VIDEO_AREA_HEIGHT 360   //视频画面区域高度
-#define VIDEO_BAR_Y 360         //底部控制栏起始y坐标
-#define VIDEO_BAR_H 120         //底部控制栏高度
+#define MAX_VIDEO 30
+#define VIDEO_DIR "/root/project/video"
+#define VIDEO_FIFO "/fifo"
+#define VIDEO_LOG "/tmp/video_mplayer.log"
+#define VIDEO_PIDFILE "/tmp/video.pid"
+#define VIDEO_VOL_FILE "/root/project/.video_volume"
 #define VIDEO_VOLUME_STEP 10
+#define VIDEO_LIST_ROWS 6
 
-//进度条区域（与 video_bar_*.bmp 顶部轨道一致）
-#define VIDEO_PROGRESS_X 20
+//普通模式：上方画面区 800x340，底部信息/控制栏 800x140
+#define VIDEO_NORMAL_AREA_H 340
+#define VIDEO_BAR_Y 340
+#define VIDEO_BAR_H 140
+//进度条区域（位于底部栏信息行内）
+#define VIDEO_PROGRESS_X 10
 #define VIDEO_PROGRESS_Y 364
-#define VIDEO_PROGRESS_W 760
-#define VIDEO_PROGRESS_H 10
-#define VIDEO_COLOR_TRACK 0x383838
-#define VIDEO_COLOR_FILL  0xE6E6E6
+#define VIDEO_PROGRESS_W 550
+#define VIDEO_PROGRESS_H 12
 
 static char video_list[MAX_VIDEO][128];
 static int video_count = 0;
 static int video_current = 0;
 static int video_volume = 100;
-static int fifo_fd = -1;
+static int video_state = 1;//1 播放中 2 暂停中 0 未启动/失败
+static int video_fullscreen = 0;
+static int video_rotate = 0;
+static double video_speed = 1.0;
+static int video_speed_index = 0;
+static MPlayerCtl video_ctl;
+static int video_src_w = 0;
+static int video_src_h = 0;
+static int video_src_index = -1;
+static double video_seek_hold_pos = 0.0;
+static long long video_seek_hold_until = 0;
 
-//扫描/root/project/video目录下的avi文件并按文件名排序
+static const double video_speeds[4] = { 1.0, 1.5, 2.0, 0.5 };
+
+//扫描 /root/project/video 下的 .avi 并按文件名自然排序
 int Scan_Video(void)
 {
     video_count = 0;
-    DIR *dir = opendir("/root/project/video");
+    DIR *dir = opendir(VIDEO_DIR);
     if(dir == NULL)
     {
         printf("打开视频目录失败了\n");
@@ -43,304 +64,520 @@ int Scan_Video(void)
         int len = strlen(ent->d_name);
         if(len > 4 && strcmp(ent->d_name + len - 4, ".avi") == 0)
         {
-            strcpy(video_list[video_count], ent->d_name);
+            strncpy(video_list[video_count], ent->d_name, sizeof(video_list[0]) - 1);
+            video_list[video_count][sizeof(video_list[0]) - 1] = '\0';
             video_count++;
         }
     }
     closedir(dir);
 
-    //按文件名从小到大排序
     for(int i = 0; i < video_count - 1; i++)
     {
         for(int j = i + 1; j < video_count; j++)
         {
-            if(strcmp(video_list[i], video_list[j]) > 0)
+            if(Str_NaturalCompare(video_list[i],video_list[j]) > 0)
             {
                 char temp[128];
-                strcpy(temp, video_list[i]);
-                strcpy(video_list[i], video_list[j]);
-                strcpy(video_list[j], temp);
+                strcpy(temp,video_list[i]);
+                strcpy(video_list[i],video_list[j]);
+                strcpy(video_list[j],temp);
             }
         }
     }
-
     return video_count;
 }
 
-//获取单调时钟的毫秒数，用于播放计时
 static long long video_now_ms(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC,&ts);
-    return (long long)ts.tv_sec*1000 + ts.tv_nsec/1000000;
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-//用 mplayer -identify 读取视频总时长（秒），读取失败返回 0
-static double Video_Get_Length(char *pathname)
+static void Video_LoadVolume(void)
+{
+    FILE *fp = fopen(VIDEO_VOL_FILE,"r");
+    int v = 100;
+    if(fp != NULL)
+    {
+        if(fscanf(fp,"%d",&v) == 1 && v >= 0 && v <= 100)
+        {
+            video_volume = v;
+        }
+        fclose(fp);
+    }
+}
+
+static void Video_SaveVolume(void)
+{
+    FILE *fp = fopen(VIDEO_VOL_FILE,"w");
+    if(fp != NULL)
+    {
+        fprintf(fp,"%d\n",video_volume);
+        fclose(fp);
+    }
+}
+
+static void Video_ShortName(char *out,int out_size,const char *name,int max_chars)
+{
+    int max_len = out_size - 1;
+    if(max_len > max_chars)
+    {
+        max_len = max_chars;
+    }
+    strncpy(out,name,max_len);
+    out[max_len] = '\0';
+    if((int)strlen(name) > max_len && max_len >= 2)
+    {
+        out[max_len - 2] = '.';
+        out[max_len - 1] = '.';
+    }
+}
+
+//用 mplayer -identify 读取视频分辨率（宽高用于计算等比缩放与黑边）
+static void Video_GetSourceSize(const char *path,int *w,int *h)
 {
     char cmd[300];
-    char line[128];
-    double length = 0.0;
+    char line[256];
     FILE *fp;
 
-    sprintf(cmd, "mplayer -identify -frames 0 \"%s\" 2>/dev/null | grep ID_LENGTH", pathname);
+    *w = 16;
+    *h = 9;
+    snprintf(cmd,sizeof(cmd),"mplayer -identify -frames 0 \"%s\" 2>/dev/null",path);
     fp = popen(cmd,"r");
     if(fp == NULL)
     {
-        return 0.0;
+        return;
     }
     while(fgets(line,sizeof(line),fp) != NULL)
     {
-        if(sscanf(line,"ID_LENGTH=%lf",&length) == 1)
+        char *p = strstr(line,"ID_VIDEO_WIDTH=");
+        if(p != NULL)
         {
-            break;
+            int v = 0;
+            if(sscanf(p + 15,"%d",&v) == 1 && v > 0)
+            {
+                *w = v;
+            }
+        }
+        p = strstr(line,"ID_VIDEO_HEIGHT=");
+        if(p != NULL)
+        {
+            int v = 0;
+            if(sscanf(p + 16,"%d",&v) == 1 && v > 0)
+            {
+                *h = v;
+            }
         }
     }
     pclose(fp);
-    return length;
 }
 
-//向命名管道发送控制指令
-int Send_Video_Cmd(char *cmd)
+//按比例计算 mplayer 输出尺寸与偏移；旋转时输出尺寸与预旋转尺寸互换
+static void Video_ComputeGeometry(int *gx,int *gy,int *arg_x,int *arg_y,int *out_w,int *out_h)
 {
-    int len = strlen(cmd);
-    if(write(fifo_fd,cmd,len) != len)
+    int area_w = 800;
+    int area_h = video_fullscreen ? 480 : VIDEO_NORMAL_AREA_H;
+    int sw = video_rotate ? video_src_h : video_src_w;
+    int sh = video_rotate ? video_src_w : video_src_h;
+    double fit_w, fit_h, fit;
+    int w, h, x, y;
+
+    if(sw <= 0 || sh <= 0)
     {
-        printf("发送控制指令失败了\n");
-        return -1;
+        sw = 16;
+        sh = 9;
     }
-    return 0;
+    fit_w = (double)area_w / sw;
+    fit_h = (double)area_h / sh;
+    fit = fit_w < fit_h ? fit_w : fit_h;
+    w = (int)(sw * fit + 0.5);
+    h = (int)(sh * fit + 0.5);
+    if(w < 1)
+    {
+        w = 1;
+    }
+    if(h < 1)
+    {
+        h = 1;
+    }
+    if(w > area_w)
+    {
+        w = area_w;
+    }
+    if(h > area_h)
+    {
+        h = area_h;
+    }
+    x = (area_w - w) / 2;
+    y = (area_h - h) / 2;
+
+    *gx = x;
+    *gy = y;
+    *out_w = w;
+    *out_h = h;
+    if(video_rotate)
+    {
+        //rotate 滤镜会在缩放后交换宽高，因此先传交换后的尺寸
+        *arg_x = h;
+        *arg_y = w;
+    }
+    else
+    {
+        *arg_x = w;
+        *arg_y = h;
+    }
 }
 
-//把当前音量发送给 mplayer（volume 音量值 1：1表示绝对音量，范围0~100）
-static void Video_Apply_Volume(void)
+static void Video_ApplyVolume(void)
 {
     char cmd[32];
     sprintf(cmd,"volume %d 1\n",video_volume);
-    Send_Video_Cmd(cmd);
+    MPlayer_Send(&video_ctl,cmd);
 }
 
-//按已播时长比例绘制底部进度条
-static void Video_Draw_Progress(double elapsed,double length)
+static void Video_ApplySpeed(void)
 {
-    int fill_w = 0;
-
-    if(length > 0.0)
+    char cmd[32];
+    if(video_speed == 1.0)
     {
-        if(elapsed < 0.0)
+        return;
+    }
+    sprintf(cmd,"speed_set %.2f\n",video_speed);
+    MPlayer_Send(&video_ctl,cmd);
+}
+
+static void Video_SeekTo(double seconds)
+{
+    char cmd[48];
+    if(video_ctl.length > 0.0)
+    {
+        if(seconds < 0.0)
         {
-            elapsed = 0.0;
+            seconds = 0.0;
         }
-        if(elapsed > length)
+        if(seconds > video_ctl.length)
         {
-            elapsed = length;
-        }
-        fill_w = (int)((double)VIDEO_PROGRESS_W * elapsed / length);
-    }
-    picture_fb_progress(VIDEO_PROGRESS_X,VIDEO_PROGRESS_Y,VIDEO_PROGRESS_W,VIDEO_PROGRESS_H,
-                        fill_w,VIDEO_COLOR_TRACK,VIDEO_COLOR_FILL);
-}
-
-//退出时关闭播放器、管道并删除命名管道
-void Video_Cleanup(void)
-{
-    if(fifo_fd >= 0)
-    {
-        write(fifo_fd,"quit\n",strlen("quit\n"));//通知mplayer退出
-        close(fifo_fd);
-        fifo_fd = -1;
-    }
-    system("killall -9 mplayer 2>/dev/null");//强制终止mplayer
-    unlink("/fifo");//删除命名管道
-}
-
-//程序被Ctrl+C或kill时也要清理播放器
-void Video_Signal(int sig)
-{
-    Video_Cleanup();
-    signal(sig, SIG_DFL);
-    raise(sig);
-}
-
-//只更新LCD底部 VIDEO_BAR_H 像素，用于显示播放状态栏
-int Show_Video_Bar(char *pathname)
-{
-    int lcd_fd = open("/dev/fb0",O_RDWR);
-    if(lcd_fd == -1)
-    {
-        printf("打开LCD文件失败了\n");
-        return -1;
-    }
-
-    int bmp_fd = open(pathname,O_RDONLY);
-    if(bmp_fd == -1)
-    {
-        printf("打开图片文件失败了：%s\n",pathname);
-        close(lcd_fd);
-        return -1;
-    }
-
-    int *addr = (int *)mmap(NULL, 800*480*4, PROT_READ | PROT_WRITE, MAP_SHARED,lcd_fd,0);
-    if(addr == MAP_FAILED)
-    {
-        printf("内存映射失败了\n");
-        close(bmp_fd);
-        close(lcd_fd);
-        return -1;
-    }
-
-    char bmp_header[54];
-    if(read(bmp_fd,bmp_header,54) != 54)
-    {
-        printf("读取图片格式头失败了\n");
-        munmap(addr,800*480*4);
-        close(bmp_fd);
-        close(lcd_fd);
-        return -1;
-    }
-
-    static unsigned char bar_rgb[800*VIDEO_BAR_H*3];
-    if(read(bmp_fd,bar_rgb,800*VIDEO_BAR_H*3) != 800*VIDEO_BAR_H*3)
-    {
-        printf("读取图片数据失败了\n");
-        munmap(addr,800*480*4);
-        close(bmp_fd);
-        close(lcd_fd);
-        return -1;
-    }
-
-    //将800*120的底部状态栏写到屏幕 y=360~479
-    for(int y = 0; y < VIDEO_BAR_H; y++)
-    {
-        for(int x = 0; x < 800; x++)
-        {
-            int index = ((VIDEO_BAR_H - 1 - y) * 800 + x) * 3;
-            unsigned char b = bar_rgb[index];
-            unsigned char g = bar_rgb[index + 1];
-            unsigned char r = bar_rgb[index + 2];
-            addr[(VIDEO_BAR_Y + y) * 800 + x] = b | (g << 8) | (r << 16);
+            seconds = video_ctl.length;
         }
     }
-
-    munmap(addr, 800*480*4);
-    close(lcd_fd);
-    close(bmp_fd);
-
-    return 0;
-}
-
-//启动当前选中的视频（画面区域 800 x VIDEO_AREA_HEIGHT）
-int Start_Video(void)
-{
-    char cmd[320];
-    system("killall -9 mplayer 2>/dev/null");
-    sprintf(cmd, "mplayer -slave -quiet -input file=/fifo -geometry 0:0 -zoom -x 800 -y %d \"/root/project/video/%s\" &", VIDEO_AREA_HEIGHT, video_list[video_current]);
-    if(system(cmd) == -1)
+    if(seconds < 0.0)
     {
-        printf("启动视频播放器失败了\n");
-        return -1;
+        seconds = 0.0;
     }
-    printf("正在播放：%d/%d %s\n", video_current + 1, video_count, video_list[video_current]);
-    Video_Apply_Volume();
-    return 0;
+    sprintf(cmd,"seek %.2f 2\n",seconds);
+    MPlayer_Send(&video_ctl,cmd);
+    video_ctl.pos = seconds;
+    video_seek_hold_pos = seconds;
+    video_seek_hold_until = video_now_ms() + 300;
+    MPlayer_QueryPos(&video_ctl);
 }
 
-//播放当前选中的视频，并重置计时、时长和启动延时
-static int Video_Play_Current(int *start_delay,double *elapsed,double *length,long long *last_ms)
+static void Video_SeekBy(int delta)
+{
+    char cmd[32];
+    double target = video_ctl.pos + delta;
+    if(video_ctl.length > 0.0 && target > video_ctl.length)
+    {
+        target = video_ctl.length;
+    }
+    if(target < 0.0)
+    {
+        target = 0.0;
+    }
+    sprintf(cmd,"seek %+d\n",delta);
+    MPlayer_Send(&video_ctl,cmd);
+    video_ctl.pos = target;
+    video_seek_hold_pos = target;
+    video_seek_hold_until = video_now_ms() + 300;
+    MPlayer_QueryPos(&video_ctl);
+}
+
+//启动当前视频；start_pos>0 时从该位置开始（全屏/旋转切换后恢复位置用）
+static int Video_StartAt(double start_pos,int preserve_pause)
 {
     char path[256];
+    char args[360];
+    char cmd[48];
+    int gx, gy, arg_x, arg_y, out_w, out_h;
+    int clear_h;
 
-    sprintf(path, "/root/project/video/%s", video_list[video_current]);
-    *elapsed = 0.0;
-    *last_ms = video_now_ms();
-    if(Start_Video() != 0)
+    snprintf(path,sizeof(path),"%s/%s",VIDEO_DIR,video_list[video_current]);
+    if(video_src_index != video_current || video_src_w <= 0 || video_src_h <= 0)
     {
+        Video_GetSourceSize(path,&video_src_w,&video_src_h);
+        video_src_index = video_current;
+    }
+    Video_ComputeGeometry(&gx,&gy,&arg_x,&arg_y,&out_w,&out_h);
+    printf("视频画面区域：x=%d y=%d w=%d h=%d（源 %dx%d 旋转=%d 全屏=%d）\n",
+           gx,gy,out_w,out_h,video_src_w,video_src_h,video_rotate,video_fullscreen);
+
+    //先结束旧播放器，再把视频区域清成黑色
+    MPlayer_Kill(&video_ctl);
+    clear_h = video_fullscreen ? 480 : VIDEO_NORMAL_AREA_H;
+    Draw_Clear(0x000000);
+    Draw_BlitRect(0,0,800,clear_h);
+
+    if(video_rotate)
+    {
+        snprintf(args,sizeof(args),"-vf rotate=1 -geometry %d:%d -zoom -x %d -y %d \"%s\"",
+                 gx,gy,arg_x,arg_y,path);
+    }
+    else
+    {
+        snprintf(args,sizeof(args),"-geometry %d:%d -zoom -x %d -y %d \"%s\"",
+                 gx,gy,arg_x,arg_y,path);
+    }
+    if(MPlayer_Launch(&video_ctl,args) != 0)
+    {
+        video_state = 0;
         return -1;
     }
-    *length = Video_Get_Length(path);
-    *start_delay = 50;
+
+    Video_ApplyVolume();
+    Video_ApplySpeed();
+    if(start_pos > 0.2)
+    {
+        sprintf(cmd,"seek %.2f 2\n",start_pos);
+        MPlayer_Send(&video_ctl,cmd);
+        video_ctl.pos = start_pos;
+        video_seek_hold_pos = start_pos;
+        video_seek_hold_until = video_now_ms() + 300;
+    }
+    if(preserve_pause && video_state == 2)
+    {
+        MPlayer_Send(&video_ctl,"pause\n");//新播放器默认播放，发一次 pause 恢复暂停状态
+    }
+    MPlayer_QueryLength(&video_ctl);
+    MPlayer_QueryPos(&video_ctl);
     return 0;
 }
 
-//显示对应播放状态的底部栏并重画进度条
-static void Video_Show_State(int state,double elapsed,double length,int *last_pct)
+//绘制普通模式底部信息与控制栏（只刷新 y=340~479）
+static void Video_DrawUI(double display_pos,double length,int dragging)
 {
-    if(state == 1)
+    char buf[160];
+    char t1[24];
+    char t2[24];
+    char name[64];
+    const char *labels[12];
+    int fill_w = 0;
+
+    if(video_fullscreen)
     {
-        Show_Video_Bar("/root/project/video_bar_play.bmp");
+        return;
+    }
+
+    Draw_Clear(0x000000);
+
+    //第一行：序号+文件名；右侧音量与倍速（旋转时附加 ROT）
+    if(video_count > 0)
+    {
+        Video_ShortName(name,sizeof(name),video_list[video_current],20);
     }
     else
     {
-        Show_Video_Bar("/root/project/video_bar_pause.bmp");
+        strcpy(name,"-");
     }
-    Video_Draw_Progress(elapsed,length);
+    snprintf(buf,sizeof(buf),"%02d/%02d  %s",video_current + 1,video_count,name);
+    Draw_Text(10,343,buf,2,0xF0F0F0);
+    if(video_rotate)
+    {
+        snprintf(buf,sizeof(buf),"VOL %d%% %.1fX ROT",video_volume,video_speed);
+    }
+    else
+    {
+        snprintf(buf,sizeof(buf),"VOL %d%% %.1fX",video_volume,video_speed);
+    }
+    Draw_TextRight(790,343,buf,2,0xE0E0E0);
+
+    //第二行：进度条 + 时间
     if(length > 0.0)
     {
-        *last_pct = (int)(elapsed * 100.0 / length);
+        if(display_pos < 0.0)
+        {
+            display_pos = 0.0;
+        }
+        if(display_pos > length)
+        {
+            display_pos = length;
+        }
+        fill_w = (int)((double)VIDEO_PROGRESS_W * display_pos / length);
     }
-    else
+    Draw_Rect(VIDEO_PROGRESS_X,VIDEO_PROGRESS_Y,VIDEO_PROGRESS_W,VIDEO_PROGRESS_H,0x303030);
+    if(fill_w > 0)
     {
-        *last_pct = -1;
+        Draw_Rect(VIDEO_PROGRESS_X,VIDEO_PROGRESS_Y,fill_w,VIDEO_PROGRESS_H,0xE6E6E6);
     }
+    Draw_Outline(VIDEO_PROGRESS_X - 2,VIDEO_PROGRESS_Y - 2,VIDEO_PROGRESS_W + 4,VIDEO_PROGRESS_H + 4,1,0x808080);
+    if(dragging)
+    {
+        int kx = VIDEO_PROGRESS_X + fill_w;
+        if(kx > VIDEO_PROGRESS_X + VIDEO_PROGRESS_W - 4)
+        {
+            kx = VIDEO_PROGRESS_X + VIDEO_PROGRESS_W - 4;
+        }
+        Draw_Rect(kx,VIDEO_PROGRESS_Y - 4,4,VIDEO_PROGRESS_H + 8,0xFFFFFF);
+    }
+    Draw_FormatTime(t1,sizeof(t1),(int)display_pos);
+    Draw_FormatTime(t2,sizeof(t2),(int)(length + 0.5));
+    snprintf(buf,sizeof(buf),"%s / %s",t1,t2);
+    Draw_Text(572,362,buf,2,0xE6E6E6);
+
+    //按钮分隔线
+    Draw_Rect(0,379,800,2,0x505050);
+    Draw_Rect(0,430,800,2,0x505050);
+    for(int vx = 133; vx < 800; vx += 133)
+    {
+        Draw_Rect(vx,380,1,100,0x505050);
+    }
+
+    labels[0] = "PREV";
+    labels[1] = "NEXT";
+    labels[2] = (video_state == 1) ? "PAUSE" : "PLAY";
+    labels[3] = "-5s";
+    labels[4] = "+5s";
+    labels[5] = "FULL";
+    labels[6] = "VOL-";
+    labels[7] = "VOL+";
+    labels[8] = "SPEED";
+    labels[9] = "ROT";
+    labels[10] = "LIST";
+    labels[11] = "EXIT";
+    for(int i = 0; i < 12; i++)
+    {
+        int row = i / 6;
+        int col = i % 6;
+        int bx = col * 133;
+        int bw = (col == 5) ? 135 : 133;
+        int by = 380 + row * 50;
+        Draw_Rect(bx + 1,by + 1,bw - 2,48,0x181C24);
+        Draw_Outline(bx,by,bw,50,1,0x506080);
+        Draw_TextCenter(bx + bw / 2,by + 17,labels[i],2,0xFFFFFF);
+    }
+
+    Draw_BlitRect(0,VIDEO_BAR_Y,800,VIDEO_BAR_H);
 }
 
-//清空触摸屏缓存并重置非阻塞点击状态（列表页使用阻塞接口后，清掉主循环里重复收到的事件）
-static void Video_Flush_Touch(int touch_fd)
-{
-    struct input_event touch_event;
-    while(read(touch_fd,&touch_event,sizeof(touch_event)) == sizeof(touch_event))
-    {
-    }
-    Touch_Reset_Poll();
-}
-
-//视频列表页：返回选中的序号（0~video_count-1），-1表示返回，-2表示出错
-//进入前调用者会先暂停 mplayer，避免视频画面覆盖列表
-static int Video_List_Show(void)
+//动态视频列表：每页6行，支持翻页；返回选中序号，-1 返回，-2 出错
+static int Video_List_Show(int *page_ptr)
 {
     int x = 0;
     int y = 0;
+    int page = *page_ptr;
+    int pages = (video_count + VIDEO_LIST_ROWS - 1) / VIDEO_LIST_ROWS;
+
+    if(pages < 1)
+    {
+        pages = 1;
+    }
+    if(page < 0)
+    {
+        page = 0;
+    }
+    if(page >= pages)
+    {
+        page = pages - 1;
+    }
 
     while(1)
     {
-        if(picture_bmp_show("/root/project/video_list.bmp") != 0)
+        char title[64];
+        Draw_Clear(0x000000);
+        Draw_Rect(0,0,800,60,0x101828);
+        Draw_Rect(0,60,800,2,0x505050);
+        Draw_Rect(120,0,2,60,0x505050);
+        Draw_Rect(560,0,2,60,0x505050);
+        Draw_Rect(660,0,2,60,0x505050);
+        snprintf(title,sizeof(title),"VIDEO LIST %d/%d",page + 1,pages);
+        Draw_TextCenter(340,22,title,2,0xFFFFFF);
+        Draw_TextCenter(60,22,"PREV",2,page > 0 ? 0xFFFFFF : 0x555555);
+        Draw_TextCenter(610,22,"NEXT",2,page + 1 < pages ? 0xFFFFFF : 0x555555);
+        Draw_TextCenter(730,22,"BACK",2,0xFFFFFF);
+
+        for(int row = 0; row < VIDEO_LIST_ROWS; row++)
         {
-            printf("视频列表显示失败了\n");
-            return -2;
+            int idx = page * VIDEO_LIST_ROWS + row;
+            int row_y = 60 + row * 70;
+            if(idx >= video_count)
+            {
+                break;
+            }
+            char line[160];
+            char name[64];
+            Video_ShortName(name,sizeof(name),video_list[idx],40);
+            snprintf(line,sizeof(line),"%02d  %s",idx + 1,name);
+            Draw_Text(24,row_y + 27,line,2,idx == video_current ? 0x00E080 : 0xFFFFFF);
+            if(idx == video_current)
+            {
+                Draw_Outline(6,row_y + 4,788,62,2,0x00CC66);
+            }
         }
-        //当前视频所在行画高亮框（行高70，列表从y=60开始）
-        int row_y = 60 + video_current * 70;
-        picture_fb_outline(12,row_y + 4,776,62,2,0x00CC66);
+        for(int ly = 130; ly < 480; ly += 70)
+        {
+            Draw_Rect(0,ly,800,1,0x303030);
+        }
+        Draw_BlitFull();
 
         if(Get_Touch_Data(&x,&y) != 0)
         {
             return -2;
         }
         int zone = Ui_List_Zone(x,y);
-        if(zone == 9)//顶部右侧返回按钮
+        if(zone == 9)//返回
         {
             printf("返回视频播放界面\n");
+            *page_ptr = page;
             return -1;
         }
-        if(zone >= 0 && zone < video_count)//点击了有效的视频行
+        else if(zone == 10)//上一页
         {
-            printf("选择第%d部视频\n", zone + 1);
-            return zone;
+            if(page > 0)
+            {
+                page--;
+            }
+        }
+        else if(zone == 11)//下一页
+        {
+            if(page + 1 < pages)
+            {
+                page++;
+            }
+        }
+        else if(zone >= 0 && zone < VIDEO_LIST_ROWS)
+        {
+            int idx = page * VIDEO_LIST_ROWS + zone;
+            if(idx < video_count)
+            {
+                printf("选择第%d部视频\n",idx + 1);
+                *page_ptr = page;
+                return idx;
+            }
         }
     }
 }
 
+static void Video_Signal(int sig)
+{
+    MPlayer_Close(&video_ctl);
+    signal(sig,SIG_DFL);
+    raise(sig);
+}
+
 int video_run(void)
 {
-    int x = 0;
-    int y = 0;
-    int state = 1;//1=播放中 2=暂停中
-    int start_delay = 0;
-    int last_pct = -1;
-    double elapsed = 0.0;
-    double length = 0.0;
-    long long last_ms = 0;
     int touch_fd = -1;
+    int running = 1;
+    int start_delay = 0;
+    int dragging = 0;
+    int down = 0;
+    int down_x = 0;
+    int down_y = 0;
+    int need_redraw = 1;
+    int last_redraw_sec = -1;
+    double drag_pos = 0.0;
+    long long last_query_ms = 0;
+    UiTouchEvent ev;
 
     if(Scan_Video() <= 0)
     {
@@ -348,237 +585,407 @@ int video_run(void)
         return -1;
     }
     video_current = 0;
+    video_state = 1;
+    video_fullscreen = 0;
+    video_rotate = 0;
+    video_speed = 1.0;
+    video_speed_index = 0;
+    video_src_w = 0;
+    video_src_h = 0;
+    video_src_index = -1;
+    video_seek_hold_until = 0;
+    Video_LoadVolume();
 
-    //1.创建并打开命名管道
-    if(access("/fifo",F_OK) == -1)
+    if(MPlayer_Init(&video_ctl,VIDEO_FIFO,VIDEO_LOG,VIDEO_PIDFILE) != 0)
     {
-        if(mkfifo("/fifo",0777) == -1)
-        {
-            printf("创建命名管道失败了\n");
-            return -1;
-        }
-    }
-
-    fifo_fd = open("/fifo",O_RDWR);
-    if(fifo_fd == -1)
-    {
-        printf("打开命名管道失败了\n");
         return -1;
     }
-
     signal(SIGINT, Video_Signal);
     signal(SIGTERM, Video_Signal);
-
-    //2.显示视频操作界面（上方黑屏，底部两行按钮）
-    if(picture_bmp_show("/root/project/video.bmp") != 0)
-    {
-        printf("视频界面显示失败了\n");
-        Video_Cleanup();
-        signal(SIGINT, SIG_DFL);
-        signal(SIGTERM, SIG_DFL);
-        return -1;
-    }
-
-    //3.启动视频播放器
-    if(Video_Play_Current(&start_delay,&elapsed,&length,&last_ms) != 0)
-    {
-        Video_Cleanup();
-        signal(SIGINT, SIG_DFL);
-        signal(SIGTERM, SIG_DFL);
-        return -1;
-    }
-    Video_Show_State(state,elapsed,length,&last_pct);
 
     touch_fd = open("/dev/input/event0",O_RDONLY | O_NONBLOCK);
     if(touch_fd == -1)
     {
         printf("打开触摸屏文件失败了\n");
-        Video_Cleanup();
+        MPlayer_Close(&video_ctl);
         signal(SIGINT, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
         return -1;
     }
-    Touch_Reset_Poll();
+    UiTouch_Reset();
+    UiTouch_Flush(touch_fd);
 
-    while(1)
+    //启动第一段视频
+    if(Video_StartAt(0.0,0) != 0)
     {
-        //1.播放中按真实时间累计已播秒数（暂停时不累计）
+        close(touch_fd);
+        MPlayer_Close(&video_ctl);
+        signal(SIGINT, SIG_DFL);
+        signal(SIGTERM, SIG_DFL);
+        return -1;
+    }
+    video_state = 1;
+    start_delay = 50;
+    Video_DrawUI(0.0,video_ctl.length,0);
+    last_redraw_sec = 0;
+    need_redraw = 0;
+
+    while(running)
+    {
+        //处理触摸事件
+        while(UiTouch_Read(touch_fd,&ev) == 1)
+        {
+            if(video_fullscreen)//全屏模式：任意一次松手退出全屏
+            {
+                if(ev.type == UI_TOUCH_UP)
+                {
+                    double pos = video_ctl.pos;
+                    if(video_seek_hold_until > 0 && video_now_ms() < video_seek_hold_until)
+                    {
+                        pos = video_seek_hold_pos;
+                    }
+                    video_fullscreen = 0;
+                    if(Video_StartAt(pos,1) != 0)
+                    {
+                        video_state = 0;
+                    }
+                    else
+                    {
+                        start_delay = 50;
+                    }
+                    last_query_ms = 0;
+                    last_redraw_sec = -1;
+                    need_redraw = 1;
+                }
+                continue;
+            }
+
+            if(ev.type == UI_TOUCH_DOWN)
+            {
+                down = 1;
+                down_x = ev.x;
+                down_y = ev.y;
+                dragging = 0;
+                if(Ui_Video_Progress_Zone(ev.x,ev.y) && video_ctl.length > 0.0)
+                {
+                    double ratio = (double)(ev.x - VIDEO_PROGRESS_X) / VIDEO_PROGRESS_W;
+                    if(ratio < 0.0)
+                    {
+                        ratio = 0.0;
+                    }
+                    if(ratio > 1.0)
+                    {
+                        ratio = 1.0;
+                    }
+                    drag_pos = ratio * video_ctl.length;
+                    dragging = 1;
+                    need_redraw = 1;
+                }
+            }
+            else if(ev.type == UI_TOUCH_MOVE && down == 1)
+            {
+                if(dragging)
+                {
+                    double ratio = (double)(ev.x - VIDEO_PROGRESS_X) / VIDEO_PROGRESS_W;
+                    if(ratio < 0.0)
+                    {
+                        ratio = 0.0;
+                    }
+                    if(ratio > 1.0)
+                    {
+                        ratio = 1.0;
+                    }
+                    drag_pos = ratio * video_ctl.length;
+                    need_redraw = 1;
+                }
+            }
+            else if(ev.type == UI_TOUCH_UP && down == 1)
+            {
+                int ddx = ev.x - down_x;
+                int ddy = ev.y - down_y;
+                down = 0;
+
+                if(dragging)
+                {
+                    double ratio = (double)(ev.x - VIDEO_PROGRESS_X) / VIDEO_PROGRESS_W;
+                    if(ratio < 0.0)
+                    {
+                        ratio = 0.0;
+                    }
+                    if(ratio > 1.0)
+                    {
+                        ratio = 1.0;
+                    }
+                    drag_pos = ratio * video_ctl.length;
+                    printf("视频进度拖动到 %.1f 秒\n",drag_pos);
+                    Video_SeekTo(drag_pos);
+                    dragging = 0;
+                    need_redraw = 1;
+                }
+                else if(abs(ddx) < 40 && abs(ddy) < 40)
+                {
+                    int zone = Ui_Video_Zone(ev.x,ev.y);
+                    if(zone == 0)//上一部
+                    {
+                        video_current--;
+                        if(video_current < 0)
+                        {
+                            video_current = video_count - 1;
+                        }
+                        video_state = 1;
+                        if(Video_StartAt(0.0,0) == 0)
+                        {
+                            start_delay = 50;
+                        }
+                        last_query_ms = 0;
+                        last_redraw_sec = -1;
+                        need_redraw = 1;
+                        printf("上一部\n");
+                    }
+                    else if(zone == 1)//下一部
+                    {
+                        video_current++;
+                        if(video_current >= video_count)
+                        {
+                            video_current = 0;
+                        }
+                        video_state = 1;
+                        if(Video_StartAt(0.0,0) == 0)
+                        {
+                            start_delay = 50;
+                        }
+                        last_query_ms = 0;
+                        last_redraw_sec = -1;
+                        need_redraw = 1;
+                        printf("下一部\n");
+                    }
+                    else if(zone == 2)//暂停/继续
+                    {
+                        if(video_state == 1)
+                        {
+                            MPlayer_Send(&video_ctl,"pause\n");
+                            video_state = 2;
+                            need_redraw = 1;
+                            printf("暂停播放\n");
+                        }
+                        else if(video_state == 2)
+                        {
+                            MPlayer_Send(&video_ctl,"pause\n");
+                            video_state = 1;
+                            need_redraw = 1;
+                            printf("继续播放\n");
+                        }
+                    }
+                    else if(zone == 3)//快退5秒
+                    {
+                        Video_SeekBy(-5);
+                        need_redraw = 1;
+                        printf("快退5秒\n");
+                    }
+                    else if(zone == 4)//快进5秒
+                    {
+                        Video_SeekBy(5);
+                        need_redraw = 1;
+                        printf("快进5秒\n");
+                    }
+                    else if(zone == 5)//全屏切换
+                    {
+                        double pos = video_ctl.pos;
+                        if(video_seek_hold_until > 0 && video_now_ms() < video_seek_hold_until)
+                        {
+                            pos = video_seek_hold_pos;
+                        }
+                        video_fullscreen = 1;
+                        if(Video_StartAt(pos,1) == 0)
+                        {
+                            start_delay = 50;
+                        }
+                        last_query_ms = 0;
+                        last_redraw_sec = -1;
+                        need_redraw = 1;
+                        printf("进入全屏播放\n");
+                    }
+                    else if(zone == 6)//音量-
+                    {
+                        video_volume -= VIDEO_VOLUME_STEP;
+                        if(video_volume < 0)
+                        {
+                            video_volume = 0;
+                        }
+                        Video_ApplyVolume();
+                        Video_SaveVolume();
+                        need_redraw = 1;
+                        printf("音量：%d%%\n",video_volume);
+                    }
+                    else if(zone == 7)//音量+
+                    {
+                        video_volume += VIDEO_VOLUME_STEP;
+                        if(video_volume > 100)
+                        {
+                            video_volume = 100;
+                        }
+                        Video_ApplyVolume();
+                        Video_SaveVolume();
+                        need_redraw = 1;
+                        printf("音量：%d%%\n",video_volume);
+                    }
+                    else if(zone == 8)//倍速
+                    {
+                        video_speed_index = (video_speed_index + 1) % 4;
+                        video_speed = video_speeds[video_speed_index];
+                        Video_ApplySpeed();
+                        need_redraw = 1;
+                        printf("播放倍速：%.1fX\n",video_speed);
+                    }
+                    else if(zone == 9)//旋转90度切换
+                    {
+                        double pos = video_ctl.pos;
+                        if(video_seek_hold_until > 0 && video_now_ms() < video_seek_hold_until)
+                        {
+                            pos = video_seek_hold_pos;
+                        }
+                        video_rotate = !video_rotate;
+                        if(Video_StartAt(pos,1) == 0)
+                        {
+                            start_delay = 50;
+                        }
+                        last_query_ms = 0;
+                        last_redraw_sec = -1;
+                        need_redraw = 1;
+                        printf("画面旋转：%d\n",video_rotate);
+                    }
+                    else if(zone == 10)//列表
+                    {
+                        if(MPlayer_Alive(&video_ctl))
+                        {
+                            kill(video_ctl.pid,SIGSTOP);//暂停播放器进程，避免视频画面覆盖列表
+                        }
+                        usleep(50000);
+                        int page = video_current / VIDEO_LIST_ROWS;
+                        int pick = Video_List_Show(&page);
+                        UiTouch_Flush(touch_fd);//清掉列表操作期间主触摸缓存里的残留事件
+                        if(pick == -2)
+                        {
+                            close(touch_fd);
+                            MPlayer_Close(&video_ctl);
+                            signal(SIGINT, SIG_DFL);
+                            signal(SIGTERM, SIG_DFL);
+                            return -1;
+                        }
+                        if(pick >= 0)//选择新视频
+                        {
+                            video_current = pick;
+                            video_state = 1;
+                            if(Video_StartAt(0.0,0) == 0)
+                            {
+                                start_delay = 50;
+                            }
+                            last_query_ms = 0;
+                            last_redraw_sec = -1;
+                            need_redraw = 1;
+                        }
+                        else//返回播放页
+                        {
+                            //先清掉列表画面，再恢复播放器进程
+                            Draw_Clear(0x000000);
+                            Draw_BlitFull();
+                            if(MPlayer_Alive(&video_ctl))
+                            {
+                                kill(video_ctl.pid,SIGCONT);
+                            }
+                            last_redraw_sec = -1;
+                            need_redraw = 1;
+                        }
+                    }
+                    else if(zone == 11)//退出
+                    {
+                        printf("退出视频播放\n");
+                        running = 0;
+                        break;
+                    }
+                }
+            }
+        }
+        if(running == 0)
+        {
+            break;
+        }
+
+        //读取 mplayer 状态并定时查询进度
+        MPlayer_ReadStatus(&video_ctl);
         long long now_ms = video_now_ms();
-        if(state == 1 && length > 0.0)
+        if(now_ms - last_query_ms >= 200)
         {
-            elapsed += (double)(now_ms - last_ms) / 1000.0;
-            if(elapsed > length)
+            if(video_state != 0 && MPlayer_Alive(&video_ctl))
             {
-                elapsed = length;
+                MPlayer_QueryPos(&video_ctl);
+                if(!video_ctl.have_length)
+                {
+                    MPlayer_QueryLength(&video_ctl);
+                }
             }
-        }
-        last_ms = now_ms;
-
-        //2.进度百分比变化时刷新进度条
-        if(length > 0.0)
-        {
-            int pct = (int)(elapsed * 100.0 / length);
-            if(pct != last_pct)
-            {
-                Video_Draw_Progress(elapsed,length);
-                last_pct = pct;
-            }
+            last_query_ms = now_ms;
         }
 
-        //3.等待播放器启动完成，避免被误判为播放结束
+        //启动延时与自动下一部
         if(start_delay > 0)
         {
             start_delay--;
         }
-        //4.当前视频自然播放结束后，自动播放下一部
-        else if(state == 1 && system("pidof mplayer >/dev/null 2>&1") != 0)
+        else if(video_state == 1 && video_ctl.pid > 0 && MPlayer_Alive(&video_ctl) == 0)
         {
-            video_current++;
-            if(video_current >= video_count)
+            printf("视频播放结束，自动下一部\n");
+            video_current = (video_current + 1) % video_count;
+            video_state = 1;
+            if(Video_StartAt(0.0,0) == 0)
             {
-                video_current = 0;
+                start_delay = 50;
             }
-            if(Video_Play_Current(&start_delay,&elapsed,&length,&last_ms) == 0)
-            {
-                state = 1;
-                Video_Show_State(state,elapsed,length,&last_pct);
-            }
+            last_query_ms = 0;
+            last_redraw_sec = -1;
+            need_redraw = 1;
         }
 
-        //5.触摸按键处理
-        if(Touch_Poll(touch_fd,&x,&y) == 1)
+        //显示位置：拖动时用拖动位置，seek 后短暂用目标位置，否则用 mplayer 报告位置
+        double display_pos = video_ctl.pos;
+        if(dragging)
         {
-            int zone = Ui_Video_Zone(x,y);
-            if(zone == 0)//上一部
-            {
-                video_current--;
-                if(video_current < 0)
-                {
-                    video_current = video_count - 1;
-                }
-                if(Video_Play_Current(&start_delay,&elapsed,&length,&last_ms) == 0)
-                {
-                    state = 1;
-                    Video_Show_State(state,elapsed,length,&last_pct);
-                }
-                printf("上一部\n");
-            }
-            else if(zone == 1)//下一部
-            {
-                video_current++;
-                if(video_current >= video_count)
-                {
-                    video_current = 0;
-                }
-                if(Video_Play_Current(&start_delay,&elapsed,&length,&last_ms) == 0)
-                {
-                    state = 1;
-                    Video_Show_State(state,elapsed,length,&last_pct);
-                }
-                printf("下一部\n");
-            }
-            else if(zone == 2)//暂停/继续
-            {
-                if(state == 1)
-                {
-                    Send_Video_Cmd("pause\n");
-                    state = 2;
-                    Video_Show_State(state,elapsed,length,&last_pct);
-                    printf("暂停播放\n");
-                }
-                else if(state == 2)
-                {
-                    Send_Video_Cmd("pause\n");
-                    state = 1;
-                    Video_Show_State(state,elapsed,length,&last_pct);
-                    printf("继续播放\n");
-                }
-            }
-            else if(zone == 3)//退出
-            {
-                printf("退出视频播放\n");
-                break;
-            }
-            else if(zone == 4)//快进5秒
-            {
-                Send_Video_Cmd("seek +5\n");
-                elapsed += 5.0;
-                if(length > 0.0 && elapsed > length)
-                {
-                    elapsed = length;
-                }
-                last_pct = -1;
-                Video_Draw_Progress(elapsed,length);
-                printf("快进5秒\n");
-            }
-            else if(zone == 5)//音量-
-            {
-                video_volume -= VIDEO_VOLUME_STEP;
-                if(video_volume < 0)
-                {
-                    video_volume = 0;
-                }
-                Video_Apply_Volume();
-                printf("音量：%d%%\n", video_volume);
-            }
-            else if(zone == 6)//音量+
-            {
-                video_volume += VIDEO_VOLUME_STEP;
-                if(video_volume > 100)
-                {
-                    video_volume = 100;
-                }
-                Video_Apply_Volume();
-                printf("音量：%d%%\n", video_volume);
-            }
-            else if(zone == 7)//列表
-            {
-                //暂停 mplayer 进程，避免视频画面继续刷新覆盖列表界面
-                system("killall -19 mplayer 2>/dev/null");//SIGSTOP 暂停播放器进程
-                usleep(80000);
-                int pick = Video_List_Show();
-                Video_Flush_Touch(touch_fd);//清掉列表操作时主循环触摸缓存里的残留事件
-                if(pick == -2)
-                {
-                    close(touch_fd);
-                    Video_Cleanup();
-                    signal(SIGINT, SIG_DFL);
-                    signal(SIGTERM, SIG_DFL);
-                    return -1;
-                }
-                if(pick >= 0)//选择了新的视频
-                {
-                    video_current = pick;
-                    if(Video_Play_Current(&start_delay,&elapsed,&length,&last_ms) == 0)
-                    {
-                        state = 1;
-                        Video_Show_State(state,elapsed,length,&last_pct);
-                    }
-                }
-                else//返回视频播放页
-                {
-                    if(picture_bmp_show("/root/project/video.bmp") != 0)
-                    {
-                        close(touch_fd);
-                        Video_Cleanup();
-                        signal(SIGINT, SIG_DFL);
-                        signal(SIGTERM, SIG_DFL);
-                        return -1;
-                    }
-                    system("killall -18 mplayer 2>/dev/null");//SIGCONT 恢复播放器进程（原本暂停的仍保持暂停）
-                    Video_Show_State(state,elapsed,length,&last_pct);
-                }
-                last_ms = video_now_ms();//列表停留期间不计入已播时长
-            }
+            display_pos = drag_pos;
+        }
+        else if(video_seek_hold_until > 0 && now_ms < video_seek_hold_until)
+        {
+            display_pos = video_seek_hold_pos;
+        }
+        else
+        {
+            video_seek_hold_until = 0;
         }
 
-        usleep(30000);
+        if(!video_fullscreen)
+        {
+            int shown_sec = (int)display_pos;
+            if(shown_sec != last_redraw_sec)
+            {
+                need_redraw = 1;
+                last_redraw_sec = shown_sec;
+            }
+            if(need_redraw)
+            {
+                Video_DrawUI(display_pos,video_ctl.length,dragging);
+                need_redraw = 0;
+            }
+        }
+        else
+        {
+            need_redraw = 0;
+        }
+
+        usleep(15000);
     }
 
     close(touch_fd);
-    Video_Cleanup();
+    MPlayer_Close(&video_ctl);
     signal(SIGINT, SIG_DFL);
     signal(SIGTERM, SIG_DFL);
-
     return 0;
 }

@@ -14,12 +14,21 @@ int Ui_Games_Zone(int x,int y);
 //九宫格预览：0~8 表示第1~9格图片，9 表示返回按钮，-1 无效
 int Ui_PictureGrid_Zone(int x,int y);
 
-//音乐主界面（顶部80像素为状态/进度区，下面3x3按钮）：
-//0 上一首 1 暂停 2 下一首 3 播放 4 继续 5 退出 6 音量- 7 音量+ 8 列表，-1 无效
+//音乐主界面（y<110 为信息/进度区，下面 2行x4列 按钮）：
+//上行(y110~294): 0 PREV 1 PLAY/PAUSE 2 NEXT 3 MODE
+//下行(y295~479): 4 VOL- 5 VOL+ 6 LIST 7 EXIT；-1 无效
 int Ui_Music_Zone(int x,int y);
 
-//视频底部菜单（360~479）：0 上一部 1 下一部 2 暂停继续 3 退出 4 快进5秒 5 音量- 6 音量+ 7 列表，-1 无效
+//音乐进度条触摸热区（x10~790, y46~92），命中返回1
+int Ui_Music_Progress_Zone(int x,int y);
+
+//视频底部菜单（y<380无效；380~429第一行6键，430~479第二行6键，列宽133）：
+//第一行 0 PREV 1 NEXT 2 PLAY/PAUSE 3 -5s 4 +5s 5 FULL
+//第二行 6 VOL- 7 VOL+ 8 SPEED 9 ROT 10 LIST 11 EXIT；-1 无效
 int Ui_Video_Zone(int x,int y);
+
+//视频进度条触摸热区（y340~379 整行），命中返回1
+int Ui_Video_Progress_Zone(int x,int y);
 
 //列表页（音乐/视频共用）：0~5 行号；顶部栏 10 上一页(x<120)、11 下一页(560~659)、9 返回(>=660)；-1 无效
 int Ui_List_Zone(int x,int y);
