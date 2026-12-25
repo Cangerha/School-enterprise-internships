@@ -22,6 +22,8 @@ int picture_bmp_shine(char *pathname,int rounds);
 int Get_Touch_Data(int *x,int *y);
 int Get_Touch_Swipe(void);
 int Get_Touch_Gesture(void);
+void Touch_Reset_Poll(void);
+int Touch_Poll(int touch_fd,int *x,int *y);
 int picture_bmp_browse(void);
 
 //结束条件编译

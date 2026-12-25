@@ -1,8 +1,55 @@
 #include "main.h"
 #include <string.h>
+#include <dirent.h>
 #include <signal.h>
 
+#define MAX_VIDEO 20
+
+static char video_list[MAX_VIDEO][128];
+static int video_count = 0;
+static int video_current = 0;
 static int fifo_fd = -1;
+
+//扫描/root/project/video目录下的avi文件并按文件名排序
+int Scan_Video(void)
+{
+    video_count = 0;
+    DIR *dir = opendir("/root/project/video");
+    if(dir == NULL)
+    {
+        printf("打开视频目录失败了\n");
+        return -1;
+    }
+
+    struct dirent *ent;
+    while((ent = readdir(dir)) != NULL && video_count < MAX_VIDEO)
+    {
+        int len = strlen(ent->d_name);
+        if(len > 4 && strcmp(ent->d_name + len - 4, ".avi") == 0)
+        {
+            strcpy(video_list[video_count], ent->d_name);
+            video_count++;
+        }
+    }
+    closedir(dir);
+
+    //按文件名从小到大排序
+    for(int i = 0; i < video_count - 1; i++)
+    {
+        for(int j = i + 1; j < video_count; j++)
+        {
+            if(strcmp(video_list[i], video_list[j]) > 0)
+            {
+                char temp[128];
+                strcpy(temp, video_list[i]);
+                strcpy(video_list[i], video_list[j]);
+                strcpy(video_list[j], temp);
+            }
+        }
+    }
+
+    return video_count;
+}
 
 //向命名管道发送控制指令
 int Send_Video_Cmd(char *cmd)
@@ -104,8 +151,35 @@ int Show_Video_Bar(char *pathname)
     return 0;
 }
 
+//启动当前选中的视频
+int Start_Video(void)
+{
+    char cmd[256];
+    system("killall -9 mplayer 2>/dev/null");
+    sprintf(cmd, "mplayer -slave -quiet -input file=/fifo -geometry 0:0 -zoom -x 800 -y 400 \"/root/project/video/%s\" &", video_list[video_current]);
+    if(system(cmd) == -1)
+    {
+        printf("启动视频播放器失败了\n");
+        return -1;
+    }
+    printf("正在播放：%d/%d %s\n", video_current + 1, video_count, video_list[video_current]);
+    return 0;
+}
+
 int video_run(void)
 {
+    int x = 0;
+    int y = 0;
+    int state = 1;//1=播放中 2=暂停中
+    int start_delay = 0;
+
+    if(Scan_Video() <= 0)
+    {
+        printf("没有找到视频文件\n");
+        return -1;
+    }
+    video_current = 0;
+
     //1.创建并打开命名管道
     if(access("/fifo",F_OK) == -1)
     {
@@ -126,7 +200,7 @@ int video_run(void)
     signal(SIGINT, Video_Signal);
     signal(SIGTERM, Video_Signal);
 
-    //2.显示视频操作界面（上方黑屏，底部四个按钮）
+    //2.显示视频操作界面（上方黑屏，底部五个按钮）
     if(picture_bmp_show("/root/project/video.bmp") != 0)
     {
         printf("视频界面显示失败了\n");
@@ -137,77 +211,114 @@ int video_run(void)
     }
 
     //3.启动视频播放器
-    system("killall -9 mplayer 2>/dev/null");
-    if(system("mplayer -slave -quiet -input file=/fifo -geometry 0:0 -zoom -x 800 -y 400 /root/project/1.avi &") == -1)
+    if(Start_Video() != 0)
     {
-        printf("启动视频播放器失败了\n");
         Video_Cleanup();
         signal(SIGINT, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
         return -1;
     }
+    start_delay = 50;
 
-    int x = 0;
-    int y = 0;
-    int state = 1;//1=播放中 2=暂停中
+    int touch_fd = open("/dev/input/event0",O_RDONLY | O_NONBLOCK);
+    if(touch_fd == -1)
+    {
+        printf("打开触摸屏文件失败了\n");
+        Video_Cleanup();
+        signal(SIGINT, SIG_DFL);
+        signal(SIGTERM, SIG_DFL);
+        return -1;
+    }
+    Touch_Reset_Poll();
 
     while(1)
     {
-        if(Get_Touch_Data(&x,&y) != 0)
+        //等待播放器启动完成，避免被误判为播放结束
+        if(start_delay > 0)
         {
-            printf("读取触摸屏数据失败了\n");
-            Video_Cleanup();
-            signal(SIGINT, SIG_DFL);
-            signal(SIGTERM, SIG_DFL);
-            return -1;
+            start_delay--;
         }
-
-        //视频自然播放结束后退出，回到主界面
-        if(system("pidof mplayer >/dev/null 2>&1") != 0)
+        //当前视频自然播放结束后，自动播放下一部
+        else if(state == 1 && system("pidof mplayer >/dev/null 2>&1") != 0)
         {
-            printf("视频播放结束\n");
-            break;
-        }
-
-        //4.底部四个按钮
-        if(x > 0 && x < 200 && y > 400 && y < 480)//暂停
-        {
-            if(state == 1)
+            video_current++;
+            if(video_current >= video_count)
             {
-                Send_Video_Cmd("pause\n");
-                state = 2;
-                if(Show_Video_Bar("/root/project/video_bar_pause.bmp") != 0)
-                {
-                    printf("视频状态栏显示失败了\n");
-                }
-                printf("暂停播放\n");
+                video_current = 0;
             }
-        }
-        else if(x > 200 && x < 400 && y > 400 && y < 480)//继续播放
-        {
-            if(state == 2)
+            if(Start_Video() == 0)
             {
-                Send_Video_Cmd("pause\n");
                 state = 1;
-                if(Show_Video_Bar("/root/project/video_bar_play.bmp") != 0)
-                {
-                    printf("视频状态栏显示失败了\n");
-                }
-                printf("继续播放\n");
+                start_delay = 50;
+                Show_Video_Bar("/root/project/video_bar_play.bmp");
             }
         }
-        else if(x > 400 && x < 600 && y > 400 && y < 480)//快进5秒
+
+        if(Touch_Poll(touch_fd,&x,&y) == 1)
         {
-            Send_Video_Cmd("seek +5\n");
-            printf("快进5秒\n");
+            if(x > 0 && x < 160 && y > 400 && y < 480)//左侧：上一部
+            {
+                video_current--;
+                if(video_current < 0)
+                {
+                    video_current = video_count - 1;
+                }
+                if(Start_Video() == 0)
+                {
+                    state = 1;
+                    start_delay = 50;
+                    Show_Video_Bar("/root/project/video_bar_play.bmp");
+                }
+                printf("上一部\n");
+            }
+            else if(x > 160 && x < 320 && y > 400 && y < 480)//下一部
+            {
+                video_current++;
+                if(video_current >= video_count)
+                {
+                    video_current = 0;
+                }
+                if(Start_Video() == 0)
+                {
+                    state = 1;
+                    start_delay = 50;
+                    Show_Video_Bar("/root/project/video_bar_play.bmp");
+                }
+                printf("下一部\n");
+            }
+            else if(x > 320 && x < 480 && y > 400 && y < 480)//暂停/继续
+            {
+                if(state == 1)
+                {
+                    Send_Video_Cmd("pause\n");
+                    state = 2;
+                    Show_Video_Bar("/root/project/video_bar_pause.bmp");
+                    printf("暂停播放\n");
+                }
+                else if(state == 2)
+                {
+                    Send_Video_Cmd("pause\n");
+                    state = 1;
+                    Show_Video_Bar("/root/project/video_bar_play.bmp");
+                    printf("继续播放\n");
+                }
+            }
+            else if(x > 480 && x < 640 && y > 400 && y < 480)//快进5秒
+            {
+                Send_Video_Cmd("seek +5\n");
+                printf("快进5秒\n");
+            }
+            else if(x > 640 && x < 800 && y > 400 && y < 480)//退出
+            {
+                printf("退出视频播放\n");
+                break;
+            }
         }
-        else if(x > 600 && x < 800 && y > 400 && y < 480)//退出
-        {
-            printf("退出视频播放\n");
-            break;
-        }
+
+        usleep(30000);
     }
 
+    close(touch_fd);
     Video_Cleanup();
     signal(SIGINT, SIG_DFL);
     signal(SIGTERM, SIG_DFL);

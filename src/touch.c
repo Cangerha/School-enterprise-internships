@@ -12,6 +12,66 @@ static int last_y = 0;
 static int have_x = 0;
 static int have_y = 0;
 
+//非阻塞触摸检测状态
+static int poll_down = 0;
+static int poll_press_x = 0;
+static int poll_press_y = 0;
+
+void Touch_Reset_Poll(void)
+{
+    poll_down = 0;
+    poll_press_x = 0;
+    poll_press_y = 0;
+}
+
+//读取一次非阻塞触摸事件，松手完成一次点击时返回1
+int Touch_Poll(int touch_fd,int *x,int *y)
+{
+    struct input_event touch_event;
+    int clicked = 0;
+
+    while(read(touch_fd,&touch_event,sizeof(touch_event)) == sizeof(touch_event))
+    {
+        if(touch_event.type == EV_ABS)
+        {
+            if(touch_event.code == ABS_X)
+            {
+                last_x = touch_event.value*800/1024;
+                have_x = 1;
+            }
+            else if(touch_event.code == ABS_Y)
+            {
+                last_y = touch_event.value*480/600;
+                have_y = 1;
+            }
+        }
+        else if(touch_event.type == EV_KEY && touch_event.code == BTN_TOUCH)
+        {
+            if(touch_event.value == 1)//按下
+            {
+                poll_down = 1;
+                if(have_x == 1 && have_y == 1)
+                {
+                    poll_press_x = last_x;
+                    poll_press_y = last_y;
+                }
+            }
+            else if(touch_event.value == 0 && poll_down == 1)//松手
+            {
+                poll_down = 0;
+                if(have_x == 1 && have_y == 1)
+                {
+                    *x = poll_press_x;
+                    *y = poll_press_y;
+                    clicked = 1;
+                }
+            }
+        }
+    }
+
+    return clicked;
+}
+
 //获取一次完整的触摸坐标
 int Get_Touch_Data(int *x,int *y)
 {
