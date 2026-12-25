@@ -1,83 +1,74 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include <linux/input.h>
-#include <sys/mman.h>
+#include "main.h"
 
-int Get_Touch_Data(int *x,int *y)
-{
-      //1.打开触摸屏文件
-    int touch_fd = open("/dev/input/event0",O_RDWR);
-    if(touch_fd == -1)//说明失败
-    {
-        printf("打开触摸屏文件失败了\n");
-        return -1;
-    }
-
-    int num = 0;
-
-    struct input_event touch_event;
-
-    while(1)//死循环
-    {
-        //2.读取触摸屏文件数据
-        read(touch_fd,&touch_event,sizeof(struct input_event));//读一个数据
-
-        //3.筛选我们想要的数据
-        if(touch_event.type == EV_ABS)//说明这个数据是触摸屏
-        {
-            if(touch_event.code == ABS_X)//说明这个数据是X轴坐标
-            {
-                *x = touch_event.value*800/1024;
-                num++;
-            }
-            else if(touch_event.code == ABS_Y)//说明这个数据是Y轴坐标
-            {
-                *y = touch_event.value*480/600;
-                num++;
-            }
-        }
-
-        //4.打印坐标
-        if(num == 2)
-        {
-            break;
-        }
-    }
-
-    //5.关闭触摸屏文件
-    close(touch_fd);
-
-}
-
-int main()
+int music_run(void)
 {
     int x = 0,y = 0;
+    int state = 0;//0=未播放 1=播放中 2=暂停中
+
+    //显示四宫格操作界面
+    picture_bmp_show("/root/project/music.bmp");
 
     while(1)
     {
-        Get_Touch_Data(&x,&y);
-        if(x > 0 && x < 400 && y > 0 && y < 240)
+        if(Get_Touch_Data(&x,&y) != 0)
         {
-            system("mplayer 1.mp3 &");//&表示后台播放
+            system("killall -9 mplayer 2>/dev/null");
+            return -1;
         }
-        else if(x > 400 && x < 800 && y > 0 && y < 240)
-        {
-            system("killall -SIGSTOP mplayer");//停止mplayer
-        }
-        else if(x > 0 && x < 400 && y > 240 && y < 480)
-        {
-            system("killall -18 mplayer");//强制终止mplayer
-        }
-        else if(x > 400 && x < 800 && y > 240 && y < 480)
-        {
-            system("killall -9 mplayer");//强制终止mplayer
-            break;
 
+        if(x > 0 && x < 400 && y > 0 && y < 240)//左上：播放
+        {
+            if(state == 0)
+            {
+                system("killall -9 mplayer 2>/dev/null");//先关闭已有的播放器
+                system("mplayer /root/project/1.mp3 &");//&表示后台播放
+                state = 1;
+                printf("开始播放\n");
+            }
+            else if(state == 2)
+            {
+                system("killall -18 mplayer");//继续播放
+                state = 1;
+                printf("继续播放\n");
+            }
+            else
+            {
+                printf("音乐正在播放中\n");
+            }
+        }
+        else if(x > 400 && x < 800 && y > 0 && y < 240)//右上：暂停
+        {
+            if(state == 1)
+            {
+                system("killall -SIGSTOP mplayer");//暂停mplayer
+                state = 2;
+                printf("暂停播放\n");
+            }
+            else
+            {
+                printf("当前没有播放中的音乐\n");
+            }
+        }
+        else if(x > 0 && x < 400 && y > 240 && y < 480)//左下：继续
+        {
+            if(state == 2)
+            {
+                system("killall -18 mplayer");//继续播放mplayer
+                state = 1;
+                printf("继续播放\n");
+            }
+            else
+            {
+                printf("当前没有暂停的音乐\n");
+            }
+        }
+        else if(x > 400 && x < 800 && y > 240 && y < 480)//右下：退出
+        {
+            system("killall -9 mplayer 2>/dev/null");//强制终止mplayer
+            printf("退出播放\n");
+            break;
         }
     }
+
     return 0;
 }

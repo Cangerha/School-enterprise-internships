@@ -11,10 +11,11 @@ int picture_bmp_show(char *pathname)
     }
 
     //2.打开图片文件
-    int bmp_fd = open(pathname,O_RDWR);
+    int bmp_fd = open(pathname,O_RDONLY);
     if(bmp_fd == -1)//说明失败
     {
-        printf("打开图片文件失败了\n");
+        printf("打开图片文件失败了：%s\n",pathname);
+        close(lcd_fd);
         return -1;
     }
 
@@ -22,17 +23,33 @@ int picture_bmp_show(char *pathname)
     int *addr = (int *)mmap(NULL, 800*480*4, PROT_READ | PROT_WRITE, MAP_SHARED,lcd_fd,0);
     if(addr == MAP_FAILED)//说明失败
     {
-        printf("内存映射失败了");
+        printf("内存映射失败了\n");
+        close(bmp_fd);
+        close(lcd_fd);
         return -1;
     }
 
     //4.读取54字节格式头
     char bmp_header[54];
-    read(bmp_fd,bmp_header,54);
+    if(read(bmp_fd,bmp_header,54) != 54)
+    {
+        printf("读取图片格式头失败了\n");
+        munmap(addr,800*480*4);
+        close(bmp_fd);
+        close(lcd_fd);
+        return -1;
+    }
 
     //5.再读取800*480*3字节RGB数据
-    char bmp_rgb[800*480*3];
-    read(bmp_fd,bmp_rgb,800*480*3);
+    unsigned char bmp_rgb[800*480*3];
+    if(read(bmp_fd,bmp_rgb,800*480*3) != 800*480*3)
+    {
+        printf("读取图片数据失败了\n");
+        munmap(addr,800*480*4);
+        close(bmp_fd);
+        close(lcd_fd);
+        return -1;
+    }
 
     //6.将RGB数据转换成ARGB数据
     int bmp_argb[800*480];
@@ -65,8 +82,6 @@ int picture_bmp_show(char *pathname)
         }
     }
 
-    
-
     //8.将处理好的数据映射到LCD文件中
     for(int y = 0; y < 480; y++)
     {
@@ -84,31 +99,29 @@ int picture_bmp_show(char *pathname)
 
     //11.关闭图片文件
     close(bmp_fd);
+
+    return 0;
 }
 
 //手动浏览图片
-int picture_bmp_browse()
+int picture_bmp_browse(void)
 {
-    int x = 0,y = 0;
-
     char buf[128];
     int num = 1;
 
+    //进入浏览界面先显示第一张图片
+    sprintf(buf, "/root/project/%d.bmp", num);
+    picture_bmp_show(buf);
+
     while(1)
     {
-        Get_Touch_Data(&x,&y);
-        if(x > 0 && x < 300 && y > 0 && y < 480)
+        int gesture = Get_Touch_Gesture();
+        if(gesture < 0)
         {
-            printf("上一张\n");
-            num--;
-            if(num == 0)
-            {
-                num = 3;
-            }
-            sprintf(buf , "/project/%d.bmp" , num );//拼接路径名
-            picture_bmp_show(buf);//显示图片
+            return -1;
         }
-        else if(x > 500 && x < 800 && y > 0 && y < 480)
+
+        if(gesture == GESTURE_LEFT)//左滑：下一张
         {
             printf("下一张\n");
             num++;
@@ -116,14 +129,26 @@ int picture_bmp_browse()
             {
                 num = 1;
             }
-            sprintf(buf , "/project/%d.bmp" , num );//拼接路径名
+            sprintf(buf , "/root/project/%d.bmp" , num );//拼接路径名
             picture_bmp_show(buf);//显示图片
-            
         }
-        else if(x > 300 && x < 500 && y > 0 && y < 480)
+        else if(gesture == GESTURE_RIGHT)//右滑：上一张
+        {
+            printf("上一张\n");
+            num--;
+            if(num == 0)
+            {
+                num = 3;
+            }
+            sprintf(buf , "/root/project/%d.bmp" , num );//拼接路径名
+            picture_bmp_show(buf);//显示图片
+        }
+        else if(gesture == GESTURE_UP)//上滑：退出浏览
         {
             printf("返回主界面\n");
             break;
         }
     }
+
+    return 0;
 }

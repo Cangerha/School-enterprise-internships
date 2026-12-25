@@ -1,0 +1,6 @@
+﻿bin/
+build.log
+*.o
+*.out
+*.swp
+tmp/

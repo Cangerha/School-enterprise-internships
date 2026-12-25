@@ -9,14 +9,19 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <sys/types.h>
-#include <sys/mman.h>
 #include <linux/input.h>
+
+//手势方向
+#define GESTURE_LEFT 1
+#define GESTURE_RIGHT 2
+#define GESTURE_UP 3
 
 //函数声明
 int picture_bmp_show(char *pathname);
 int Get_Touch_Data(int *x,int *y);
-int picture_bmp_browse();
-
+int Get_Touch_Swipe(void);
+int Get_Touch_Gesture(void);
+int picture_bmp_browse(void);
 
 //结束条件编译
 #endif
