@@ -2,6 +2,8 @@
 #include "plane_war.h"
 #include "music.h"
 #include "video.h"
+#include "menu.h"
+#include "ui_hit.h"
 
 //检查幻灯片播放期间是否有触摸按下/松开
 int Touch_Check_Slideshow(int touch_fd,int *pressed,int *released)
@@ -106,8 +108,11 @@ int main()
         return -1;
     }
 
-    //1.主界面 -> 显示图片
-    //2.触摸屏
+    //密码锁接入点：组员 A 的密码锁完成后，在这里调用密码锁函数，
+    //解锁成功后再进入主界面（当前保留登录界面 + 左滑解锁流程）
+
+    //1.主界面：左半屏“实用工具”，右半屏“游戏”
+    //2.触摸屏：点击入口进入对应二级菜单，菜单返回后重新显示主界面
     while(1)
     {
         if(picture_bmp_show("/root/project/main.bmp") != 0)
@@ -120,45 +125,16 @@ int main()
             return -1;
         }
 
-        if(x > 0 && x < 400 && y > 0 && y < 240)//左上：幻灯片
+        int zone = Ui_Main_Zone(x,y);
+        if(zone == 0)//左半屏：实用工具
         {
-            printf("幻灯片播放\n");
-            Play_Slideshow();
+            printf("进入实用工具\n");
+            tools_menu_run();
         }
-        else if(x > 400 && x < 800 && y > 0 && y < 240)//右上：相册
+        else if(zone == 1)//右半屏：游戏
         {
-            printf("浏览图片界面\n");
-            if(picture_bmp_browse() != 0)
-            {
-                return -1;
-            }
-        }
-        else if(x > 0 && x < 267 && y > 240 && y < 480)//左下：音乐
-        {
-            printf("进入音乐界面\n");
-            if(music_run() != 0)
-            {
-                printf("音乐程序启动失败\n");
-            }
-            continue;
-        }
-        else if(x > 267 && x < 533 && y > 240 && y < 480)//中下：视频
-        {
-            printf("进入视频界面\n");
-            if(video_run() != 0)
-            {
-                printf("视频程序启动失败\n");
-            }
-            continue;
-        }
-        else if(x > 533 && x < 800 && y > 240 && y < 480)//右下：飞机大战
-        {
-            printf("进入飞机大战\n");
-            if(plane_war_run() != 0)
-            {
-                printf("飞机大战启动失败\n");
-            }
-            continue;
+            printf("进入游戏\n");
+            game_menu_run();
         }
     }
 
