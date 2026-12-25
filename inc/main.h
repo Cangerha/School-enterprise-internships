@@ -65,6 +65,11 @@ int picture_bmp_browse_from(int start_num);
 int picture_bmp_grid(void);
 void Play_Slideshow(void);
 
+//帧缓冲局部绘制（音乐/视频进度条、列表高亮框使用，color 为 0xRRGGBB）
+int picture_fb_fill(int x0,int y0,int w,int h,int color);
+int picture_fb_outline(int x0,int y0,int w,int h,int thickness,int color);
+int picture_fb_progress(int x0,int y0,int w,int h,int fill_w,int track_color,int fill_color);
+
 //新版多手势识别接口
 //重置识别状态；touch_fd需为O_NONBLOCK打开的设备文件
 void Touch_Gesture_Reset(void);

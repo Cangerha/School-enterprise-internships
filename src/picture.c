@@ -220,6 +220,110 @@ int picture_bmp_shine(char *pathname,int rounds)
     return 0;
 }
 
+//在帧缓冲上填充一个矩形区域（用于进度条、列表高亮框等，color 为 0xRRGGBB）
+int picture_fb_fill(int x0,int y0,int w,int h,int color)
+{
+    if(x0 < 0)
+    {
+        w = w + x0;
+        x0 = 0;
+    }
+    if(y0 < 0)
+    {
+        h = h + y0;
+        y0 = 0;
+    }
+    if(x0 + w > LCD_WIDTH)
+    {
+        w = LCD_WIDTH - x0;
+    }
+    if(y0 + h > LCD_HEIGHT)
+    {
+        h = LCD_HEIGHT - y0;
+    }
+    if(w <= 0 || h <= 0)
+    {
+        return 0;
+    }
+
+    int lcd_fd = open("/dev/fb0", O_RDWR);
+    if(lcd_fd == -1)
+    {
+        printf("打开LCD文件失败了\n");
+        return -1;
+    }
+    int *addr = (int *)mmap(NULL, LCD_WIDTH*LCD_HEIGHT*4, PROT_READ | PROT_WRITE, MAP_SHARED,lcd_fd,0);
+    if(addr == MAP_FAILED)
+    {
+        printf("内存映射失败了\n");
+        close(lcd_fd);
+        return -1;
+    }
+
+    for(int y = y0; y < y0 + h; y++)
+    {
+        for(int x = x0; x < x0 + w; x++)
+        {
+            addr[y*LCD_WIDTH+x] = color;
+        }
+    }
+
+    munmap(addr, LCD_WIDTH*LCD_HEIGHT*4);
+    close(lcd_fd);
+    return 0;
+}
+
+//在帧缓冲上画一个空心矩形框（用于列表选中行高亮）
+int picture_fb_outline(int x0,int y0,int w,int h,int thickness,int color)
+{
+    if(thickness < 1)
+    {
+        thickness = 1;
+    }
+    if(picture_fb_fill(x0,y0,w,thickness,color) != 0)
+    {
+        return -1;
+    }
+    if(picture_fb_fill(x0,y0+h-thickness,w,thickness,color) != 0)
+    {
+        return -1;
+    }
+    if(picture_fb_fill(x0,y0,thickness,h,color) != 0)
+    {
+        return -1;
+    }
+    if(picture_fb_fill(x0+w-thickness,y0,thickness,h,color) != 0)
+    {
+        return -1;
+    }
+    return 0;
+}
+
+//在帧缓冲上画进度条：先画轨道，再按 fill_w 画填充部分
+int picture_fb_progress(int x0,int y0,int w,int h,int fill_w,int track_color,int fill_color)
+{
+    if(fill_w < 0)
+    {
+        fill_w = 0;
+    }
+    if(fill_w > w)
+    {
+        fill_w = w;
+    }
+    if(picture_fb_fill(x0,y0,w,h,track_color) != 0)
+    {
+        return -1;
+    }
+    if(fill_w > 0)
+    {
+        if(picture_fb_fill(x0,y0,fill_w,h,fill_color) != 0)
+        {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 //从指定序号开始手动浏览图片（左滑下一张、右滑上一张、上滑退出）
 int picture_bmp_browse_from(int start_num)
 {

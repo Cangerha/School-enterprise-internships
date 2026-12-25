@@ -58,6 +58,93 @@ int Ui_Games_Zone(int x,int y)
 }
 
 //九宫格预览：顶部60像素为标题栏，右侧为返回按钮，下面3x3为图片格子
+//音乐主界面：顶部80像素为状态/进度区，下面3x3按钮
+int Ui_Music_Zone(int x,int y)
+{
+    if(ui_point_valid(x,y) == 0)
+    {
+        return -1;
+    }
+    if(y < 80)
+    {
+        return -1;
+    }
+
+    int col;
+    if(x < 267)
+    {
+        col = 0;
+    }
+    else if(x < 534)
+    {
+        col = 1;
+    }
+    else
+    {
+        col = 2;
+    }
+
+    int row;
+    if(y < 213)
+    {
+        row = 0;
+    }
+    else if(y < 346)
+    {
+        row = 1;
+    }
+    else
+    {
+        row = 2;
+    }
+
+    return row * 3 + col;
+}
+
+//视频底部菜单：380~429为第一行4个按钮，430~479为第二行4个按钮
+int Ui_Video_Zone(int x,int y)
+{
+    if(ui_point_valid(x,y) == 0)
+    {
+        return -1;
+    }
+    if(y < 380)
+    {
+        return -1;
+    }
+
+    int col = x / 200;
+    if(y < 430)
+    {
+        return col;//第一行：0 上一部 1 下一部 2 暂停继续 3 退出
+    }
+    return 4 + col;//第二行：4 快进5秒 5 音量- 6 音量+ 7 列表
+}
+
+//列表页（音乐/视频共用）：顶部60像素标题栏，下面6行各70像素
+int Ui_List_Zone(int x,int y)
+{
+    if(ui_point_valid(x,y) == 0)
+    {
+        return -1;
+    }
+    if(y < 60)
+    {
+        if(x >= 660)
+        {
+            return 9;//返回按钮
+        }
+        return -1;
+    }
+
+    int row = (y - 60) / 70;
+    if(row > 5)
+    {
+        return -1;
+    }
+    return row;
+}
+
 int Ui_PictureGrid_Zone(int x,int y)
 {
     if(ui_point_valid(x,y) == 0)

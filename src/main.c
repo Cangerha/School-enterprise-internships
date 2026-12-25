@@ -77,6 +77,8 @@ void Play_Slideshow(void)
 
 int main()
 {
+    setvbuf(stdout,NULL,_IONBF,0);//日志实时输出，方便调试与演示
+
     //0.开机动画（文字扫光）
     picture_bmp_shine("/root/project/boot1.bmp",1);
     picture_bmp_shine("/root/project/boot2.bmp",1);
