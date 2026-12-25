@@ -60,6 +60,11 @@ void Touch_Reset_Poll(void);
 int Touch_Poll(int touch_fd,int *x,int *y);
 int picture_bmp_browse(void);
 
+//相册与幻灯片（二级菜单使用）
+int picture_bmp_browse_from(int start_num);
+int picture_bmp_grid(void);
+void Play_Slideshow(void);
+
 //新版多手势识别接口
 //重置识别状态；touch_fd需为O_NONBLOCK打开的设备文件
 void Touch_Gesture_Reset(void);
