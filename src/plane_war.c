@@ -19,6 +19,7 @@
 
 #include "../inc/graph.h"
 #include "../inc/plane_war.h"
+#include "../inc/sfx.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -540,6 +541,7 @@ static void update_pickups(float dt)
             fabsf(p->y - g.player.y) < 24.0f)
         {
             p->active = 0;
+            sfx_play(SFX_PICKUP);
             g.score += 50;
             if (p->type == 0)
             {
@@ -613,6 +615,7 @@ static float game_difficulty(void)
 
 static void start_game(void)
 {
+    sfx_play(SFX_CLICK);
     memset(g.bullets, 0, sizeof(g.bullets));
     memset(g.enemy_bullets, 0, sizeof(g.enemy_bullets));
     memset(g.enemies, 0, sizeof(g.enemies));
@@ -650,6 +653,7 @@ static void finish_game(void)
         g.best = g.score;
     }
     g.state = STATE_GAME_OVER;
+    sfx_play(SFX_GAME_OVER);
     g.game_over_time = 0.0f;
     memset(g.bullets, 0, sizeof(g.bullets));
     memset(g.enemy_bullets, 0, sizeof(g.enemy_bullets));
@@ -701,6 +705,7 @@ static void player_fire(void)
             }
         }
     }
+    sfx_play(SFX_SHOOT);
 }
 
 static void update_player(float dt, const touch_t *touch)
@@ -880,6 +885,7 @@ static void enemy_fire(enemy_t *e)
             break;
         }
     }
+    sfx_play(SFX_ENEMY_SHOOT);
 }
 
 static void update_enemies(float dt)
@@ -958,10 +964,12 @@ static void damage_enemy(enemy_t *e)
     e->hp--;
     if (e->hp > 0)
     {
+        sfx_play(SFX_HIT);
         return;
     }
     e->active = 0;
     g.score += e->score;
+    sfx_play(e->type == 1 ? SFX_EXPLODE_BIG : SFX_EXPLODE);
     spawn_explosion(e->x, e->y, (e->type == 1) ? 38.0f : 22.0f,
                     (e->type == 1) ? 0.36f : 0.28f);
 
@@ -987,6 +995,7 @@ static void player_hit(void)
     {
         g.lives--;
     }
+    sfx_play(SFX_PLAYER_HIT);
     spawn_explosion(g.player.x, g.player.y, 36.0f, 0.45f);
 }
 
@@ -1413,6 +1422,7 @@ static int activate_skill(int idx)
         return 0;
     }
 
+    sfx_play(SFX_SKILL);
     if (idx == 0)
     {
         /* BOMB：清除敌方子弹并摧毁全部敌机 */
@@ -1808,10 +1818,12 @@ static void game_frame(float dt, const touch_t *touch, int tap)
             }
             else if (in_menu_help(touch->x, touch->y))
             {
+                sfx_play(SFX_CLICK);
                 g.state = STATE_HELP;
             }
             else if (in_menu_exit(touch->x, touch->y))
             {
+                sfx_play(SFX_CLICK);
                 g_running = 0;
             }
         }
@@ -1821,6 +1833,7 @@ static void game_frame(float dt, const touch_t *touch, int tap)
         update_stars(dt);
         if (tap && touch && in_help_back(touch->x, touch->y))
         {
+            sfx_play(SFX_CLICK);
             g.state = STATE_START;
         }
     }
@@ -1830,6 +1843,7 @@ static void game_frame(float dt, const touch_t *touch, int tap)
         {
             if (in_pause_button(touch->x, touch->y))
             {
+                sfx_play(SFX_CLICK);
                 g.state = STATE_PAUSED;
                 return;
             }
@@ -1849,11 +1863,13 @@ static void game_frame(float dt, const touch_t *touch, int tap)
         {
             if (in_resume_button(touch->x, touch->y))
             {
+                sfx_play(SFX_CLICK);
                 g.state = STATE_PLAYING;
                 g.ignore_touch = 1;
             }
             else if (in_quit_button(touch->x, touch->y))
             {
+                sfx_play(SFX_CLICK);
                 g_running = 0;
             }
         }
@@ -1893,6 +1909,11 @@ int plane_war_run(void)
         return -1;
     }
 
+    if (sfx_init() != 0)
+    {
+        fprintf(stderr, "飞机大战：音效不可用，继续运行\n");
+    }
+
     double last = now_seconds();
     while (g_running)
     {
@@ -1929,6 +1950,7 @@ int plane_war_run(void)
     {
         close(touch.fd);
     }
+    sfx_shutdown();
     graph_exit();
     return 0;
 }

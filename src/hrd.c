@@ -20,6 +20,7 @@
 
 #include "../inc/graph.h"
 #include "../inc/hrd.h"
+#include "../inc/sfx.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -560,6 +561,7 @@ static int move_piece(int idx, int dc, int dr)
     }
     if (!piece_can_move_idx(idx, dc, dr))
     {
+        sfx_play(SFX_BLOCKED);
         return 0;
     }
 
@@ -587,6 +589,7 @@ static int move_piece(int idx, int dc, int dr)
     if (idx == 0 && g.pieces[0].col == 1 && g.pieces[0].row == 3)
     {
         g.state = STATE_WON;
+        sfx_play(SFX_WIN);
         g.final_time = now_seconds() - g.start_time;
         if (g.final_time < 0.0)
         {
@@ -594,6 +597,10 @@ static int move_piece(int idx, int dc, int dr)
         }
         g.selected = -1;
         printf("华容道通关！步数：%d\n", g.moves);
+    }
+    else
+    {
+        sfx_play(SFX_MOVE);
     }
     return 1;
 }
@@ -1205,6 +1212,7 @@ static void handle_press(const touch_state_t *t)
         if (idx >= 0)
         {
             g.selected = idx;
+            sfx_play(SFX_SELECT);
         }
     }
     else
@@ -1217,14 +1225,19 @@ static void activate_button(int btn)
 {
     if (btn == BTN_RESTART || btn == BTN_WIN_RESTART)
     {
+        sfx_play(SFX_CLICK);
         game_reset();
     }
     else if (btn == BTN_UNDO)
     {
-        undo_move();
+        if (undo_move())
+        {
+            sfx_play(SFX_UNDO);
+        }
     }
     else if (btn == BTN_EXIT || btn == BTN_WIN_EXIT)
     {
+        sfx_play(SFX_CLICK);
         g_running = 0;
     }
 }
@@ -1346,6 +1359,11 @@ int hrd_run(void)
         return -1;
     }
 
+    if (sfx_init() != 0)
+    {
+        fprintf(stderr, "华容道：音效不可用，继续运行\n");
+    }
+
     int dirty = 1;
     int last_second = -1;
 
@@ -1387,6 +1405,7 @@ int hrd_run(void)
     {
         close(touch.fd);
     }
+    sfx_shutdown();
     graph_exit();
     return 0;
 }
