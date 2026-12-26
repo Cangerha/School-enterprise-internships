@@ -1,67 +1,58 @@
 #include "main.h"
 #include <string.h>
-#include <time.h>
 #include "ui_hit.h"
 
-#define LCD_WIDTH  800
+#define LCD_WIDTH 800
 #define LCD_HEIGHT 480
-#define PICTURE_COUNT 3     //相册图片数量：1.bmp ~ 3.bmp
-#define GRID_TOP 60         //九宫格顶部标题栏高度
+#define PICTURE_COUNT 3 // 相册图片数量：1.bmp ~ 3.bmp
+#define GRID_TOP 60     // 九宫格顶部标题栏高度
 
-//扫光效果参数
-#define SHINE_BAND_HALF_WIDTH 70    //光带半宽（像素）
-#define SHINE_BASE_BRIGHTNESS 110   //文字基础亮度（0~255）
-#define SHINE_SLANT 4               //光带倾斜程度（每SHINE_SLANT行水平偏移1像素）
-#define SHINE_FRAME_COUNT 60        //一次扫光的帧数
-#define SHINE_DURATION_MS 1000      //一次扫光的时长
-#define SHINE_HOLD_MS 200           //扫光结束后正常显示的时长
+// 屏幕方向（已经过上下翻转）的ARGB像素缓存
+static int bmp_argb2[LCD_WIDTH * LCD_HEIGHT];
 
-//屏幕方向（已经过上下翻转）的ARGB像素缓存
-static int bmp_argb2[LCD_WIDTH*LCD_HEIGHT];
-
-//读取BMP文件并转换成屏幕方向的ARGB像素
+// 读取BMP文件并转换成屏幕方向的ARGB像素
 static int picture_bmp_load(char *pathname)
 {
-    //1.打开图片文件
-    int bmp_fd = open(pathname,O_RDONLY);
-    if(bmp_fd == -1)//说明失败
+    // 1.打开图片文件
+    int bmp_fd = open(pathname, O_RDONLY);
+    if (bmp_fd == -1) // 说明失败
     {
-        printf("打开图片文件失败了：%s\n",pathname);
+        printf("打开图片文件失败了：%s\n", pathname);
         return -1;
     }
 
-    //2.读取54字节格式头
+    // 2.读取54字节格式头
     char bmp_header[54];
-    if(read(bmp_fd,bmp_header,54) != 54)
+    if (read(bmp_fd, bmp_header, 54) != 54)
     {
         printf("读取图片格式头失败了\n");
         close(bmp_fd);
         return -1;
     }
 
-    //3.再读取800*480*3字节RGB数据
-    static unsigned char bmp_rgb[LCD_WIDTH*LCD_HEIGHT*3];
-    if(read(bmp_fd,bmp_rgb,LCD_WIDTH*LCD_HEIGHT*3) != LCD_WIDTH*LCD_HEIGHT*3)
+    // 3.再读取800*480*3字节RGB数据
+    static unsigned char bmp_rgb[LCD_WIDTH * LCD_HEIGHT * 3];
+    if (read(bmp_fd, bmp_rgb, LCD_WIDTH * LCD_HEIGHT * 3) != LCD_WIDTH * LCD_HEIGHT * 3)
     {
         printf("读取图片数据失败了\n");
         close(bmp_fd);
         return -1;
     }
 
-    //4.关闭图片文件
+    // 4.关闭图片文件
     close(bmp_fd);
 
-    //5.将RGB数据转换成ARGB数据，并上下颠倒
-    //第0个像素点       蓝分量        绿分量               红分量               透明度
-    // bmp_argb2[0] = bmp_rgb[0] | (bmp_rgb[1] << 8) | (bmp_rgb[2] << 16) | (0x00 << 24);
-    // bmp_argb2[1] = bmp_rgb[3] | (bmp_rgb[4] << 8) | (bmp_rgb[5] << 16) | (0x00 << 24);
-    // bmp_argb2[2] = bmp_rgb[6] | (bmp_rgb[7] << 8) | (bmp_rgb[8] << 16) | (0x00 << 24);
-    for(int y = 0; y < LCD_HEIGHT; y++)
+    // 5.将RGB数据转换成ARGB数据，并上下颠倒
+    // 第0个像素点       蓝分量        绿分量               红分量               透明度
+    //  bmp_argb2[0] = bmp_rgb[0] | (bmp_rgb[1] << 8) | (bmp_rgb[2] << 16) | (0x00 << 24);
+    //  bmp_argb2[1] = bmp_rgb[3] | (bmp_rgb[4] << 8) | (bmp_rgb[5] << 16) | (0x00 << 24);
+    //  bmp_argb2[2] = bmp_rgb[6] | (bmp_rgb[7] << 8) | (bmp_rgb[8] << 16) | (0x00 << 24);
+    for (int y = 0; y < LCD_HEIGHT; y++)
     {
-        for(int x = 0; x < LCD_WIDTH; x++)
+        for (int x = 0; x < LCD_WIDTH; x++)
         {
-            int src = ((LCD_HEIGHT-1-y)*LCD_WIDTH+x)*3;
-            bmp_argb2[y*LCD_WIDTH+x] = bmp_rgb[src] | (bmp_rgb[src+1] << 8) | (bmp_rgb[src+2] << 16) | (0x00 << 24);
+            int src = ((LCD_HEIGHT - 1 - y) * LCD_WIDTH + x) * 3;
+            bmp_argb2[y * LCD_WIDTH + x] = bmp_rgb[src] | (bmp_rgb[src + 1] << 8) | (bmp_rgb[src + 2] << 16) | (0x00 << 24);
         }
     }
 
@@ -70,268 +61,268 @@ static int picture_bmp_load(char *pathname)
 
 int picture_bmp_show(char *pathname)
 {
-    //1.读取图片数据
-    if(picture_bmp_load(pathname) != 0)
+    // 1.读取图片数据
+    if (picture_bmp_load(pathname) != 0)
     {
         return -1;
     }
 
-    //2.打开LCD文件
-    int lcd_fd = open("/dev/fb0",O_RDWR);
-    if(lcd_fd == -1)//说明失败
+    // 2.打开LCD文件
+    int lcd_fd = open("/dev/fb0", O_RDWR);
+    if (lcd_fd == -1) // 说明失败
     {
         printf("打开LCD文件失败了\n");
         return -1;
     }
 
-    //3.内存映射
-    int *addr = (int *)mmap(NULL, LCD_WIDTH*LCD_HEIGHT*4, PROT_READ | PROT_WRITE, MAP_SHARED,lcd_fd,0);
-    if(addr == MAP_FAILED)//说明失败
+    // 3.内存映射
+    int *addr = (int *)mmap(NULL, LCD_WIDTH * LCD_HEIGHT * 4, PROT_READ | PROT_WRITE, MAP_SHARED, lcd_fd, 0);
+    if (addr == MAP_FAILED) // 说明失败
     {
         printf("内存映射失败了\n");
         close(lcd_fd);
         return -1;
     }
 
-    //4.将处理好的数据映射到LCD文件中
-    memcpy(addr, bmp_argb2, LCD_WIDTH*LCD_HEIGHT*sizeof(int));
+    // 4.将处理好的数据映射到LCD文件中
+    memcpy(addr, bmp_argb2, LCD_WIDTH * LCD_HEIGHT * sizeof(int));
 
-    //5.解除内存映射
-    munmap(addr, LCD_WIDTH*LCD_HEIGHT*4);
+    // 5.解除内存映射
+    munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
 
-    //6.关闭LCD文件
+    // 6.关闭LCD文件
     close(lcd_fd);
 
     return 0;
 }
 
-//获取当前单调时钟的毫秒数
+// 获取当前单调时钟的毫秒数
 static long long picture_now_ms(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec*1000 + ts.tv_nsec/1000000;
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-//根据光带位置渲染一帧扫光画面，shine_color为光带颜色（0xRRGGBB，传0表示沿用像素自身颜色）
-static void picture_shine_render(int *addr,int sweep_x,int shine_color)
+// 根据光带位置渲染一帧扫光画面，shine_color为光带颜色（0xRRGGBB，传0表示沿用像素自身颜色）
+static void picture_shine_render(int *addr, int sweep_x, int shine_color)
 {
-    for(int y = 0; y < LCD_HEIGHT; y++)
+    for (int y = 0; y < LCD_HEIGHT; y++)
     {
-        //光带略微倾斜，y方向每SHINE_SLANT行水平偏移1像素
-        int center = sweep_x + (y - LCD_HEIGHT/2)/SHINE_SLANT;
+        // 光带略微倾斜，y方向每SHINE_SLANT行水平偏移1像素
+        int center = sweep_x + (y - LCD_HEIGHT / 2) / SHINE_SLANT;
 
-        for(int x = 0; x < LCD_WIDTH; x++)
+        for (int x = 0; x < LCD_WIDTH; x++)
         {
-            int color = bmp_argb2[y*LCD_WIDTH+x];
-            if(color == 0)//背景像素不受扫光影响
+            int color = bmp_argb2[y * LCD_WIDTH + x];
+            if (color == 0) // 背景像素不受扫光影响
             {
-                addr[y*LCD_WIDTH+x] = 0;
+                addr[y * LCD_WIDTH + x] = 0;
                 continue;
             }
 
-            //文字基础亮度
-            int r = ((color >> 16) & 0xFF)*SHINE_BASE_BRIGHTNESS/255;
-            int g = ((color >> 8) & 0xFF)*SHINE_BASE_BRIGHTNESS/255;
-            int b = (color & 0xFF)*SHINE_BASE_BRIGHTNESS/255;
+            // 文字基础亮度
+            int r = ((color >> 16) & 0xFF) * SHINE_BASE_BRIGHTNESS / 255;
+            int g = ((color >> 8) & 0xFF) * SHINE_BASE_BRIGHTNESS / 255;
+            int b = (color & 0xFF) * SHINE_BASE_BRIGHTNESS / 255;
 
-            //光带高亮颜色：未指定时使用像素自身颜色
+            // 光带高亮颜色：未指定时使用像素自身颜色
             int tr = (shine_color == 0) ? ((color >> 16) & 0xFF) : ((shine_color >> 16) & 0xFF);
             int tg = (shine_color == 0) ? ((color >> 8) & 0xFF) : ((shine_color >> 8) & 0xFF);
             int tb = (shine_color == 0) ? (color & 0xFF) : (shine_color & 0xFF);
 
             int dist = x - center;
-            if(dist < 0)
+            if (dist < 0)
             {
                 dist = -dist;
             }
 
-            if(dist < SHINE_BAND_HALF_WIDTH)
+            if (dist < SHINE_BAND_HALF_WIDTH)
             {
-                //使用平滑曲线让光带边缘自然过渡
-                int t = (SHINE_BAND_HALF_WIDTH-dist)*255/SHINE_BAND_HALF_WIDTH;
-                int strength = t*t*(3*255-2*t)/(255*255);
-                r = r + (tr-r)*strength/255;
-                g = g + (tg-g)*strength/255;
-                b = b + (tb-b)*strength/255;
+                // 使用平滑曲线让光带边缘自然过渡
+                int t = (SHINE_BAND_HALF_WIDTH - dist) * 255 / SHINE_BAND_HALF_WIDTH;
+                int strength = t * t * (3 * 255 - 2 * t) / (255 * 255);
+                r = r + (tr - r) * strength / 255;
+                g = g + (tg - g) * strength / 255;
+                b = b + (tb - b) * strength / 255;
             }
 
-            addr[y*LCD_WIDTH+x] = (r << 16) | (g << 8) | b;
+            addr[y * LCD_WIDTH + x] = (r << 16) | (g << 8) | b;
         }
     }
 }
 
-//文字扫光效果（可自定义光带颜色），rounds表示扫光重复的次数，
-//shine_color为光带颜色（0xRRGGBB），传0表示沿用像素自身颜色
-int picture_bmp_shine_color(char *pathname,int rounds,int shine_color)
+// 文字扫光效果（可自定义光带颜色），rounds表示扫光重复的次数，
+// shine_color为光带颜色（0xRRGGBB），传0表示沿用像素自身颜色
+int picture_bmp_shine_color(char *pathname, int rounds, int shine_color)
 {
-    //1.读取图片数据
-    if(picture_bmp_load(pathname) != 0)
+    // 1.读取图片数据
+    if (picture_bmp_load(pathname) != 0)
     {
         return -1;
     }
 
-    //2.打开LCD文件
-    int lcd_fd = open("/dev/fb0",O_RDWR);
-    if(lcd_fd == -1)//说明失败
+    // 2.打开LCD文件
+    int lcd_fd = open("/dev/fb0", O_RDWR);
+    if (lcd_fd == -1) // 说明失败
     {
         printf("打开LCD文件失败了\n");
         return -1;
     }
 
-    //3.内存映射
-    int *addr = (int *)mmap(NULL, LCD_WIDTH*LCD_HEIGHT*4, PROT_READ | PROT_WRITE, MAP_SHARED,lcd_fd,0);
-    if(addr == MAP_FAILED)//说明失败
+    // 3.内存映射
+    int *addr = (int *)mmap(NULL, LCD_WIDTH * LCD_HEIGHT * 4, PROT_READ | PROT_WRITE, MAP_SHARED, lcd_fd, 0);
+    if (addr == MAP_FAILED) // 说明失败
     {
         printf("内存映射失败了\n");
         close(lcd_fd);
         return -1;
     }
 
-    if(rounds < 1)
+    if (rounds < 1)
     {
         rounds = 1;
     }
 
-    //光带完全离开屏幕时对应的光带位置
-    int slant_max = (LCD_HEIGHT/2)/SHINE_SLANT;
+    // 光带完全离开屏幕时对应的光带位置
+    int slant_max = (LCD_HEIGHT / 2) / SHINE_SLANT;
     int sweep_start = -SHINE_BAND_HALF_WIDTH - slant_max;
     int sweep_end = LCD_WIDTH + SHINE_BAND_HALF_WIDTH + slant_max;
 
-    for(int round = 0; round < rounds; round++)
+    for (int round = 0; round < rounds; round++)
     {
         long long start_ms = picture_now_ms();
 
-        for(int frame = 0; frame < SHINE_FRAME_COUNT; frame++)
+        for (int frame = 0; frame < SHINE_FRAME_COUNT; frame++)
         {
-            //4.计算当前帧光带位置并渲染到LCD
-            int sweep_x = sweep_start + (sweep_end-sweep_start)*frame/(SHINE_FRAME_COUNT-1);
+            // 4.计算当前帧光带位置并渲染到LCD
+            int sweep_x = sweep_start + (sweep_end - sweep_start) * frame / (SHINE_FRAME_COUNT - 1);
             picture_shine_render(addr, sweep_x, shine_color);
 
-            //5.控制帧间隔，使一次扫光接近SHINE_DURATION_MS
-            long long deadline_ms = start_ms + (long long)SHINE_DURATION_MS*(frame+1)/SHINE_FRAME_COUNT;
+            // 5.控制帧间隔，使一次扫光接近SHINE_DURATION_MS
+            long long deadline_ms = start_ms + (long long)SHINE_DURATION_MS * (frame + 1) / SHINE_FRAME_COUNT;
             long long now_ms = picture_now_ms();
-            if(deadline_ms > now_ms)
+            if (deadline_ms > now_ms)
             {
-                usleep((useconds_t)((deadline_ms-now_ms)*1000));
+                usleep((useconds_t)((deadline_ms - now_ms) * 1000));
             }
         }
     }
 
-    //6.扫光结束后恢复正常亮度显示
-    memcpy(addr, bmp_argb2, LCD_WIDTH*LCD_HEIGHT*sizeof(int));
-    usleep(SHINE_HOLD_MS*1000);
+    // 6.扫光结束后恢复正常亮度显示
+    memcpy(addr, bmp_argb2, LCD_WIDTH * LCD_HEIGHT * sizeof(int));
+    usleep(SHINE_HOLD_MS * 1000);
 
-    //7.解除内存映射并关闭LCD文件
-    munmap(addr, LCD_WIDTH*LCD_HEIGHT*4);
+    // 7.解除内存映射并关闭LCD文件
+    munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
     close(lcd_fd);
 
     return 0;
 }
 
-//开机动画文字扫光效果（默认光带颜色），rounds表示扫光重复的次数
-int picture_bmp_shine(char *pathname,int rounds)
+// 开机动画文字扫光效果（默认光带颜色），rounds表示扫光重复的次数
+int picture_bmp_shine(char *pathname, int rounds)
 {
     return picture_bmp_shine_color(pathname, rounds, 0);
 }
 
-//在帧缓冲上填充一个矩形区域（用于进度条、列表高亮框等，color 为 0xRRGGBB）
-int picture_fb_fill(int x0,int y0,int w,int h,int color)
+// 在帧缓冲上填充一个矩形区域（用于进度条、列表高亮框等，color 为 0xRRGGBB）
+int picture_fb_fill(int x0, int y0, int w, int h, int color)
 {
-    if(x0 < 0)
+    if (x0 < 0)
     {
         w = w + x0;
         x0 = 0;
     }
-    if(y0 < 0)
+    if (y0 < 0)
     {
         h = h + y0;
         y0 = 0;
     }
-    if(x0 + w > LCD_WIDTH)
+    if (x0 + w > LCD_WIDTH)
     {
         w = LCD_WIDTH - x0;
     }
-    if(y0 + h > LCD_HEIGHT)
+    if (y0 + h > LCD_HEIGHT)
     {
         h = LCD_HEIGHT - y0;
     }
-    if(w <= 0 || h <= 0)
+    if (w <= 0 || h <= 0)
     {
         return 0;
     }
 
     int lcd_fd = open("/dev/fb0", O_RDWR);
-    if(lcd_fd == -1)
+    if (lcd_fd == -1)
     {
         printf("打开LCD文件失败了\n");
         return -1;
     }
-    int *addr = (int *)mmap(NULL, LCD_WIDTH*LCD_HEIGHT*4, PROT_READ | PROT_WRITE, MAP_SHARED,lcd_fd,0);
-    if(addr == MAP_FAILED)
+    int *addr = (int *)mmap(NULL, LCD_WIDTH * LCD_HEIGHT * 4, PROT_READ | PROT_WRITE, MAP_SHARED, lcd_fd, 0);
+    if (addr == MAP_FAILED)
     {
         printf("内存映射失败了\n");
         close(lcd_fd);
         return -1;
     }
 
-    for(int y = y0; y < y0 + h; y++)
+    for (int y = y0; y < y0 + h; y++)
     {
-        for(int x = x0; x < x0 + w; x++)
+        for (int x = x0; x < x0 + w; x++)
         {
-            addr[y*LCD_WIDTH+x] = color;
+            addr[y * LCD_WIDTH + x] = color;
         }
     }
 
-    munmap(addr, LCD_WIDTH*LCD_HEIGHT*4);
+    munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
     close(lcd_fd);
     return 0;
 }
 
-//在帧缓冲上画一个空心矩形框（用于列表选中行高亮）
-int picture_fb_outline(int x0,int y0,int w,int h,int thickness,int color)
+// 在帧缓冲上画一个空心矩形框（用于列表选中行高亮）
+int picture_fb_outline(int x0, int y0, int w, int h, int thickness, int color)
 {
-    if(thickness < 1)
+    if (thickness < 1)
     {
         thickness = 1;
     }
-    if(picture_fb_fill(x0,y0,w,thickness,color) != 0)
+    if (picture_fb_fill(x0, y0, w, thickness, color) != 0)
     {
         return -1;
     }
-    if(picture_fb_fill(x0,y0+h-thickness,w,thickness,color) != 0)
+    if (picture_fb_fill(x0, y0 + h - thickness, w, thickness, color) != 0)
     {
         return -1;
     }
-    if(picture_fb_fill(x0,y0,thickness,h,color) != 0)
+    if (picture_fb_fill(x0, y0, thickness, h, color) != 0)
     {
         return -1;
     }
-    if(picture_fb_fill(x0+w-thickness,y0,thickness,h,color) != 0)
+    if (picture_fb_fill(x0 + w - thickness, y0, thickness, h, color) != 0)
     {
         return -1;
     }
     return 0;
 }
 
-//在帧缓冲上画进度条：先画轨道，再按 fill_w 画填充部分
-int picture_fb_progress(int x0,int y0,int w,int h,int fill_w,int track_color,int fill_color)
+// 在帧缓冲上画进度条：先画轨道，再按 fill_w 画填充部分
+int picture_fb_progress(int x0, int y0, int w, int h, int fill_w, int track_color, int fill_color)
 {
-    if(fill_w < 0)
+    if (fill_w < 0)
     {
         fill_w = 0;
     }
-    if(fill_w > w)
+    if (fill_w > w)
     {
         fill_w = w;
     }
-    if(picture_fb_fill(x0,y0,w,h,track_color) != 0)
+    if (picture_fb_fill(x0, y0, w, h, track_color) != 0)
     {
         return -1;
     }
-    if(fill_w > 0)
+    if (fill_w > 0)
     {
-        if(picture_fb_fill(x0,y0,fill_w,h,fill_color) != 0)
+        if (picture_fb_fill(x0, y0, fill_w, h, fill_color) != 0)
         {
             return -1;
         }
@@ -339,64 +330,64 @@ int picture_fb_progress(int x0,int y0,int w,int h,int fill_w,int track_color,int
     return 0;
 }
 
-//从指定序号开始手动浏览图片（左滑下一张、右滑上一张、上滑退出）
+// 从指定序号开始手动浏览图片（左滑下一张、右滑上一张、上滑退出）
 int picture_bmp_browse_from(int start_num)
 {
     char buf[128];
     int num = start_num;
 
-    if(num < 1 || num > PICTURE_COUNT)//序号不合法时从第一张开始
+    if (num < 1 || num > PICTURE_COUNT) // 序号不合法时从第一张开始
     {
         num = 1;
     }
 
-    //进入浏览界面先显示当前序号的图片
+    // 进入浏览界面先显示当前序号的图片
     sprintf(buf, "/root/project/%d.bmp", num);
-    if(picture_bmp_show(buf) != 0)
+    if (picture_bmp_show(buf) != 0)
     {
         printf("相册图片显示失败了：%s\n", buf);
         return -1;
     }
 
-    while(1)
+    while (1)
     {
         int gesture = Get_Touch_Gesture();
-        if(gesture < 0)
+        if (gesture < 0)
         {
             return -1;
         }
 
-        if(gesture == GESTURE_LEFT)//左滑：下一张
+        if (gesture == GESTURE_LEFT) // 左滑：下一张
         {
             printf("下一张\n");
             num++;
-            if(num > PICTURE_COUNT)
+            if (num > PICTURE_COUNT)
             {
                 num = 1;
             }
-            sprintf(buf , "/root/project/%d.bmp" , num );//拼接路径名
-            if(picture_bmp_show(buf) != 0)//显示图片
+            sprintf(buf, "/root/project/%d.bmp", num); // 拼接路径名
+            if (picture_bmp_show(buf) != 0)            // 显示图片
             {
                 printf("相册图片显示失败了：%s\n", buf);
                 return -1;
             }
         }
-        else if(gesture == GESTURE_RIGHT)//右滑：上一张
+        else if (gesture == GESTURE_RIGHT) // 右滑：上一张
         {
             printf("上一张\n");
             num--;
-            if(num < 1)
+            if (num < 1)
             {
                 num = PICTURE_COUNT;
             }
-            sprintf(buf , "/root/project/%d.bmp" , num );//拼接路径名
-            if(picture_bmp_show(buf) != 0)//显示图片
+            sprintf(buf, "/root/project/%d.bmp", num); // 拼接路径名
+            if (picture_bmp_show(buf) != 0)            // 显示图片
             {
                 printf("相册图片显示失败了：%s\n", buf);
                 return -1;
             }
         }
-        else if(gesture == GESTURE_UP)//上滑：退出浏览，回到图片菜单或九宫格
+        else if (gesture == GESTURE_UP) // 上滑：退出浏览，回到图片菜单或九宫格
         {
             printf("退出图片浏览\n");
             break;
@@ -406,43 +397,43 @@ int picture_bmp_browse_from(int start_num)
     return 0;
 }
 
-//手动浏览图片（默认从第一张开始）
+// 手动浏览图片（默认从第一张开始）
 int picture_bmp_browse(void)
 {
     return picture_bmp_browse_from(1);
 }
 
-//在帧缓冲里填充一个矩形区域（用于清空九宫格格子）
-static void picture_fill_rect(int *addr,int x0,int y0,int w,int h,int color)
+// 在帧缓冲里填充一个矩形区域（用于清空九宫格格子）
+static void picture_fill_rect(int *addr, int x0, int y0, int w, int h, int color)
 {
-    for(int y = y0; y < y0 + h; y++)
+    for (int y = y0; y < y0 + h; y++)
     {
-        for(int x = x0; x < x0 + w; x++)
+        for (int x = x0; x < x0 + w; x++)
         {
-            addr[y*LCD_WIDTH+x] = color;
+            addr[y * LCD_WIDTH + x] = color;
         }
     }
 }
 
-//把第num张图片缩小后画到九宫格的指定格子里
-static int picture_grid_draw_one(int *addr,int num,int cell_x0,int cell_y0,int cell_w,int cell_h)
+// 把第num张图片缩小后画到九宫格的指定格子里
+static int picture_grid_draw_one(int *addr, int num, int cell_x0, int cell_y0, int cell_w, int cell_h)
 {
     char path[128];
 
     sprintf(path, "/root/project/%d.bmp", num);
-    if(access(path, F_OK) != 0)//图片不存在则跳过，保留空格子
+    if (access(path, F_OK) != 0) // 图片不存在则跳过，保留空格子
     {
         return 0;
     }
-    if(picture_bmp_load(path) != 0)//加载到 bmp_argb2
+    if (picture_bmp_load(path) != 0) // 加载到 bmp_argb2
     {
         return -1;
     }
 
-    //保持宽高比缩放：以格子高度为基准计算宽度
+    // 保持宽高比缩放：以格子高度为基准计算宽度
     int dst_w = LCD_WIDTH * cell_h / LCD_HEIGHT;
     int dst_h = cell_h;
-    if(dst_w > cell_w)//宽度超出格子时再按宽度缩放
+    if (dst_w > cell_w) // 宽度超出格子时再按宽度缩放
     {
         dst_w = cell_w;
         dst_h = LCD_HEIGHT * cell_w / LCD_WIDTH;
@@ -450,51 +441,51 @@ static int picture_grid_draw_one(int *addr,int num,int cell_x0,int cell_y0,int c
     int off_x = cell_x0 + (cell_w - dst_w) / 2;
     int off_y = cell_y0 + (cell_h - dst_h) / 2;
 
-    //先清空格子，再把缩略图按比例采样写入帧缓冲
+    // 先清空格子，再把缩略图按比例采样写入帧缓冲
     picture_fill_rect(addr, cell_x0, cell_y0, cell_w, cell_h, 0);
-    for(int y = 0; y < dst_h; y++)
+    for (int y = 0; y < dst_h; y++)
     {
         int src_y = y * LCD_HEIGHT / dst_h;
-        for(int x = 0; x < dst_w; x++)
+        for (int x = 0; x < dst_w; x++)
         {
             int src_x = x * LCD_WIDTH / dst_w;
-            addr[(off_y+y)*LCD_WIDTH+off_x+x] = bmp_argb2[src_y*LCD_WIDTH+src_x];
+            addr[(off_y + y) * LCD_WIDTH + off_x + x] = bmp_argb2[src_y * LCD_WIDTH + src_x];
         }
     }
 
     return 0;
 }
 
-//把所有相册图片缩略图画进当前显示的九宫格底图
+// 把所有相册图片缩略图画进当前显示的九宫格底图
 static int picture_grid_draw_thumbs(void)
 {
     int lcd_fd = open("/dev/fb0", O_RDWR);
-    if(lcd_fd == -1)
+    if (lcd_fd == -1)
     {
         printf("打开LCD文件失败了\n");
         return -1;
     }
 
-    int *addr = (int *)mmap(NULL, LCD_WIDTH*LCD_HEIGHT*4, PROT_READ | PROT_WRITE, MAP_SHARED,lcd_fd,0);
-    if(addr == MAP_FAILED)
+    int *addr = (int *)mmap(NULL, LCD_WIDTH * LCD_HEIGHT * 4, PROT_READ | PROT_WRITE, MAP_SHARED, lcd_fd, 0);
+    if (addr == MAP_FAILED)
     {
         printf("内存映射失败了\n");
         close(lcd_fd);
         return -1;
     }
 
-    for(int i = 0; i < PICTURE_COUNT; i++)
+    for (int i = 0; i < PICTURE_COUNT; i++)
     {
         int col = i % 3;
         int row = i / 3;
         int cell_x0;
         int cell_w;
-        if(col == 0)
+        if (col == 0)
         {
             cell_x0 = 0;
             cell_w = 266;
         }
-        else if(col == 1)
+        else if (col == 1)
         {
             cell_x0 = 266;
             cell_w = 266;
@@ -506,53 +497,53 @@ static int picture_grid_draw_thumbs(void)
         }
         int cell_y0 = GRID_TOP + row * 140;
 
-        if(picture_grid_draw_one(addr, i+1, cell_x0, cell_y0, cell_w, 140) != 0)
+        if (picture_grid_draw_one(addr, i + 1, cell_x0, cell_y0, cell_w, 140) != 0)
         {
-            printf("第%d张缩略图绘制失败了\n", i+1);
+            printf("第%d张缩略图绘制失败了\n", i + 1);
         }
     }
 
-    munmap(addr, LCD_WIDTH*LCD_HEIGHT*4);
+    munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
     close(lcd_fd);
 
     return 0;
 }
 
-//多图预览：九宫格缩略图页面，点击图片进入全屏查看，点返回回到图片菜单
+// 多图预览：九宫格缩略图页面，点击图片进入全屏查看，点返回回到图片菜单
 int picture_bmp_grid(void)
 {
     int x = 0;
     int y = 0;
     char path[128];
 
-    while(1)//循环显示九宫格，查看大图回来后会重新绘制
+    while (1) // 循环显示九宫格，查看大图回来后会重新绘制
     {
-        if(picture_bmp_show("/root/project/grid.bmp") != 0)
+        if (picture_bmp_show("/root/project/grid.bmp") != 0)
         {
             printf("九宫格界面显示失败了\n");
             return -1;
         }
-        if(picture_grid_draw_thumbs() != 0)
+        if (picture_grid_draw_thumbs() != 0)
         {
             printf("九宫格缩略图显示失败了\n");
             return -1;
         }
-        if(Get_Touch_Data(&x,&y) != 0)
+        if (Get_Touch_Data(&x, &y) != 0)
         {
             return -1;
         }
 
-        int zone = Ui_PictureGrid_Zone(x,y);
-        if(zone == 9)//顶部右侧：返回按钮
+        int zone = Ui_PictureGrid_Zone(x, y);
+        if (zone == 9) // 顶部右侧：返回按钮
         {
             printf("退出多图预览\n");
             break;
         }
-        else if(zone >= 0 && zone < PICTURE_COUNT)//点击了有图片的格子
+        else if (zone >= 0 && zone < PICTURE_COUNT) // 点击了有图片的格子
         {
             int num = zone + 1;
             sprintf(path, "/root/project/%d.bmp", num);
-            if(access(path, F_OK) == 0)
+            if (access(path, F_OK) == 0)
             {
                 printf("查看第%d张图片\n", num);
                 picture_bmp_browse_from(num);
