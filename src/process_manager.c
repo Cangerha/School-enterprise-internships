@@ -398,6 +398,7 @@ static int app_task_wait(AppTask *task)
     }
     if(WIFSTOPPED(status))
     {
+        printf("子进程停止：%s PID=%d signal=%d\n",task->name,task->pid,WSTOPSIG(status));
         Process_Log("休眠了进程 ",task->name,task->pid);
         app_audio_release();
         app_task_capture(task);
@@ -430,6 +431,8 @@ int AppTask_Run(const char *name,AppTaskEntry entry)
         }
         if(pid == 0)
         {
+            //脱离控制终端，避免子进程里的 mplayer/popen 访问 tty 时被作业控制信号停止
+            setsid();
             setpgid(0,0);
             int result = entry();
             _exit(result == 0 ? 0 : 1);

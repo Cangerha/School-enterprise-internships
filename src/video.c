@@ -143,14 +143,15 @@ static void Video_ShortName(char *out,int out_size,const char *name,int max_widt
 //用 mplayer -identify 读取视频分辨率（宽高用于计算等比缩放与黑边）
 static void Video_GetSourceSize(const char *path,int *w,int *h)
 {
-    char cmd[300];
+    char cmd[420];
     char line[256];
     FILE *fp;
 
     *w = 16;
     *h = 9;
     //-ao null -vo null：只读取文件信息，避免和正在播放的 mplayer 抢占音频/显示设备
-    snprintf(cmd,sizeof(cmd),"mplayer -identify -frames 0 -ao null -vo null \"%s\" 2>/dev/null",path);
+    //stdin 重定向到 /dev/null，避免后台启动时 mplayer 探测访问终端触发作业控制停止信号
+    snprintf(cmd,sizeof(cmd),"mplayer -identify -frames 0 -ao null -vo null \"%s\" < /dev/null 2>/dev/null",path);
     fp = popen(cmd,"r");
     if(fp == NULL)
     {

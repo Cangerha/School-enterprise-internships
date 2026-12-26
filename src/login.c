@@ -127,27 +127,29 @@ static void login_draw_button(int x, int y, const char *label)
 
 static void login_draw_numeric(const char input[LOGIN_DIGIT_COUNT + 1], const char *message, int shake_offset, int present)
 {
+    int sx = shake_offset;
+    int error = message != NULL;
     login_draw_background();
-    Draw_TextCenter(400, 92, "请输入密码", 1, LOGIN_WHITE);
+    //错误时把提示放到顶部标题位置（红色并随界面一起抖动），避免和底部数字 0 重叠
+    Draw_TextCenter(400 + sx, 92, error ? "密码错误，请重试" : "请输入密码", 1, error ? LOGIN_RED : LOGIN_WHITE);
     for(int i = 0; i < LOGIN_DIGIT_COUNT; i++) {
-        int x = 285 + i * 46;
-        if(input[i] != '\0') login_circle(x + shake_offset, 70, 8, message ? LOGIN_RED : LOGIN_WHITE, 255);
+        int x = 285 + i * 46 + sx;
+        if(input[i] != '\0') login_circle(x, 70, 8, error ? LOGIN_RED : LOGIN_WHITE, 255);
         else login_circle_outline(x, 70, 8, LOGIN_WHITE);
     }
     for(int number = 1; number <= 9; number++) {
         int index = number - 1;
-        int x = 250 + (index % 3) * 150;
+        int x = 250 + sx + (index % 3) * 150;
         int y = 160 + (index / 3) * 80;
         char label[2] = {(char)('0' + number), '\0'};
         login_circle(x, y, 35, LOGIN_WHITE, 75);
         login_circle_outline(x, y, 35, LOGIN_WHITE);
         Draw_TextCenter(x, y - 8, label, 1, LOGIN_WHITE);
     }
-    login_circle(400, 410, 35, LOGIN_WHITE, 75);
-    login_circle_outline(400, 410, 35, LOGIN_WHITE);
-    Draw_TextCenter(400, 402, "0", 1, LOGIN_WHITE);
+    login_circle(400 + sx, 410, 35, LOGIN_WHITE, 75);
+    login_circle_outline(400 + sx, 410, 35, LOGIN_WHITE);
+    Draw_TextCenter(400 + sx, 402, "0", 1, LOGIN_WHITE);
     login_draw_button(645, 388, "手势");
-    if(message != NULL) Draw_TextCenter(400, 430, message, 1, LOGIN_RED);
     if (present) Draw_BlitFull();
 }
 
@@ -157,7 +159,7 @@ static void login_draw_gesture(const int sequence[LOGIN_GESTURE_DOTS], int count
 {
     int color = error ? LOGIN_RED : LOGIN_BLUE;
     login_draw_background();
-    Draw_TextCenter(400, 92, "请输入密码", 1, LOGIN_WHITE);
+    Draw_TextCenter(400, 92, message != NULL ? "密码错误，请重试" : "请输入密码", 1, message != NULL ? LOGIN_RED : LOGIN_WHITE);
     login_draw_button(645, 388, "退出手势");
     for(int i = 1; i < count; i++) {
         LoginPoint from = login_gesture_points[sequence[i - 1]];
@@ -175,7 +177,6 @@ static void login_draw_gesture(const int sequence[LOGIN_GESTURE_DOTS], int count
         if(selected) login_circle(point.x, point.y, LOGIN_DOT_RADIUS, color, 255);
         else login_circle_outline(point.x, point.y, LOGIN_DOT_RADIUS, LOGIN_WHITE);
     }
-    if(message != NULL) Draw_TextCenter(400, 430, message, 1, LOGIN_RED);
     Draw_BlitFull();
 }
 
@@ -252,7 +253,7 @@ static int login_read_gesture(int fd, const char correct[LOGIN_DIGIT_COUNT + 1])
                 for(int i = 0; i < count; i++) input[i] = (char)('1' + sequence[i]);
                 input[count] = '\0';
                 if(login_matches(input, correct)) return 1;
-                login_draw_gesture(sequence, count, event.x, event.y, 0, 1, "密码错误");
+                login_draw_gesture(sequence, count, event.x, event.y, 0, 1, "密码错误，请重试");
                 login_sleep_ms(1500);
                 UiTouch_Flush(fd);
                 count = 0;
@@ -295,10 +296,10 @@ static int login_read_numeric(int fd, const char correct[LOGIN_DIGIT_COUNT + 1])
         login_draw_numeric(input, NULL, 0, 1);
         if(count < LOGIN_DIGIT_COUNT) continue;
         if(login_matches(input, correct)) return 1;
-        const int offsets[] = {-8, 8, -6, 6, -3, 3, 0};
+        const int offsets[] = {-12, 12, -9, 9, -5, 5, 0};
         for(size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
-            login_sleep_ms(30);
-            login_draw_numeric(input, "密码错误", offsets[i], 1);
+            login_sleep_ms(28);
+            login_draw_numeric(input, "密码错误，请重试", offsets[i], 1);
         }
         login_sleep_ms(1500);
         count = 0;

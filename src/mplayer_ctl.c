@@ -42,7 +42,7 @@ int MPlayer_Init(MPlayerCtl *ctl,const char *fifo_path,const char *log_path,cons
 
 int MPlayer_Launch(MPlayerCtl *ctl,const char *args)
 {
-    char cmd[700];
+    char cmd[800];
     char line[32];
     int fd;
 
@@ -72,7 +72,7 @@ int MPlayer_Launch(MPlayerCtl *ctl,const char *args)
     ctl->have_length = 0;
 
     snprintf(cmd,sizeof(cmd),
-             ": > %s; mplayer -slave -quiet -input file=%s %s > %s 2>&1 & echo $! > %s",
+             ": > %s; mplayer -slave -quiet -input file=%s %s < /dev/null > %s 2>&1 & echo $! > %s",
              ctl->log_path,ctl->fifo_path,args,ctl->log_path,ctl->pid_path);
     if(system(cmd) == -1)
     {
