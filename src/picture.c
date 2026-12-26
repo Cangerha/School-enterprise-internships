@@ -17,9 +17,17 @@
 #define SHINE_FRAME_COUNT 120       // 一次扫光的帧数（保持约60fps的顺滑度）
 #define SHINE_DURATION_MS 2000      // 一次扫光的时长
 #define SHINE_HOLD_MS 400           // 扫光结束后正常显示的时长
+// 浅色主题判定：按采样平均亮度区分浅底黑字页面与深色页面
+#define SHINE_THEME_SAMPLE_STEP 8
+#define SHINE_LIGHT_THEME_LUMA 160
+// 浅色主题下黑色文字判定：低亮度且低饱和度（排除彩色图标与浅色背景）
+#define SHINE_TEXT_MAX_LUMA 90
+#define SHINE_TEXT_MAX_SAT 45
 
 // 屏幕方向（已经过上下翻转）的ARGB像素缓存
 static int bmp_argb2[LCD_WIDTH * LCD_HEIGHT];
+// 当前页面是否为浅色主题（浅底黑字）：浅色主题下扫光只作用于黑色文字
+static int picture_shine_light_theme = 0;
 
 // 读取BMP文件并转换成屏幕方向的ARGB像素
 static int picture_bmp_load(char *pathname)
@@ -115,6 +123,52 @@ static long long picture_now_ms(void)
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+// 估算像素亮度（0~255）
+static int picture_pixel_luma(int color)
+{
+    int r = (color >> 16) & 0xFF;
+    int g = (color >> 8) & 0xFF;
+    int b = color & 0xFF;
+    return (r * 77 + g * 150 + b * 29) >> 8;
+}
+
+// 按采样平均亮度判断当前页面是否为浅色主题（浅底黑字）
+static void picture_shine_update_theme(void)
+{
+    long long sum = 0;
+    int count = 0;
+
+    for (int y = 0; y < LCD_HEIGHT; y += SHINE_THEME_SAMPLE_STEP)
+    {
+        for (int x = 0; x < LCD_WIDTH; x += SHINE_THEME_SAMPLE_STEP)
+        {
+            sum += picture_pixel_luma(bmp_argb2[y * LCD_WIDTH + x]);
+            count++;
+        }
+    }
+    picture_shine_light_theme = (count > 0 && sum / count > SHINE_LIGHT_THEME_LUMA);
+}
+
+// 浅色主题下的黑色文字判定：亮度低且接近中性灰
+static int picture_shine_is_text(int color)
+{
+    int r = (color >> 16) & 0xFF;
+    int g = (color >> 8) & 0xFF;
+    int b = color & 0xFF;
+    int hi = r > g ? r : g;
+    if (b > hi)
+    {
+        hi = b;
+    }
+    int lo = r < g ? r : g;
+    if (b < lo)
+    {
+        lo = b;
+    }
+    return (hi - lo) <= SHINE_TEXT_MAX_SAT &&
+           picture_pixel_luma(color) <= SHINE_TEXT_MAX_LUMA;
+}
+
 // 根据光带位置渲染一帧扫光画面，shine_color为光带颜色（0xRRGGBB，传0表示沿用像素自身颜色）
 static void picture_shine_render(int *addr, int sweep_x, int shine_color)
 {
@@ -126,7 +180,16 @@ static void picture_shine_render(int *addr, int sweep_x, int shine_color)
         for (int x = 0; x < LCD_WIDTH; x++)
         {
             int color = bmp_argb2[y * LCD_WIDTH + x];
-            if (color == 0) // 背景像素不受扫光影响
+            if (picture_shine_light_theme)
+            {
+                // 浅色主题：背景与彩色图形保持原样，只让黑色文字参与扫光
+                if (!picture_shine_is_text(color))
+                {
+                    addr[y * LCD_WIDTH + x] = color;
+                    continue;
+                }
+            }
+            else if (color == 0) // 深色主题：黑色背景像素不受扫光影响
             {
                 addr[y * LCD_WIDTH + x] = 0;
                 continue;
@@ -172,6 +235,7 @@ int picture_bmp_shine_color(char *pathname, int rounds, int shine_color)
     {
         return -1;
     }
+    picture_shine_update_theme();
 
     // 2.打开LCD文件
     int lcd_fd = open("/dev/fb0", O_RDWR);
@@ -325,6 +389,7 @@ int picture_bmp_shine_wait_touch(char *pathname, int rounds, int shine_color, in
     {
         return -1;
     }
+    picture_shine_update_theme();
 
     // 2.打开LCD文件
     int lcd_fd = open("/dev/fb0", O_RDWR);
