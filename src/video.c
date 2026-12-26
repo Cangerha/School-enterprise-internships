@@ -120,20 +120,10 @@ static void Video_SaveVolume(void)
     }
 }
 
-static void Video_ShortName(char *out,int out_size,const char *name,int max_chars)
+//按像素宽度截短文件名（支持中文/英文/数字混合，保留完整字符）
+static void Video_ShortName(char *out,int out_size,const char *name,int max_width)
 {
-    int max_len = out_size - 1;
-    if(max_len > max_chars)
-    {
-        max_len = max_chars;
-    }
-    strncpy(out,name,max_len);
-    out[max_len] = '\0';
-    if((int)strlen(name) > max_len && max_len >= 2)
-    {
-        out[max_len - 2] = '.';
-        out[max_len - 1] = '.';
-    }
+    Draw_Truncate(out,out_size,name,max_width,1);
 }
 
 //用 mplayer -identify 读取视频分辨率（宽高用于计算等比缩放与黑边）
@@ -176,8 +166,8 @@ static void Video_GetSourceSize(const char *path,int *w,int *h)
     pclose(fp);
 }
 
-//按比例计算 mplayer 输出尺寸与偏移；旋转时输出尺寸与预旋转尺寸互换
-static void Video_ComputeGeometry(int *gx,int *gy,int *arg_x,int *arg_y,int *out_w,int *out_h)
+//按比例计算画面缩放尺寸与居中偏移（用 scale+expand 滤镜把视频放进 800×340/800×480 画布）
+static void Video_ComputeGeometry(int *gx,int *gy,int *out_w,int *out_h)
 {
     int area_w = 800;
     int area_h = video_fullscreen ? 480 : VIDEO_NORMAL_AREA_H;
@@ -219,17 +209,6 @@ static void Video_ComputeGeometry(int *gx,int *gy,int *arg_x,int *arg_y,int *out
     *gy = y;
     *out_w = w;
     *out_h = h;
-    if(video_rotate)
-    {
-        //rotate 滤镜会在缩放后交换宽高，因此先传交换后的尺寸
-        *arg_x = h;
-        *arg_y = w;
-    }
-    else
-    {
-        *arg_x = w;
-        *arg_y = h;
-    }
 }
 
 static void Video_ApplyVolume(void)
@@ -324,10 +303,11 @@ static void Video_SeekBy(int delta)
 static int Video_StartAt(double start_pos,int preserve_pause)
 {
     char path[256];
-    char args[360];
+    char args[420];
     char cmd[48];
-    int gx, gy, arg_x, arg_y, out_w, out_h;
+    int gx, gy, out_w, out_h;
     int clear_h;
+    int area_h;
 
     snprintf(path,sizeof(path),"%s/%s",VIDEO_DIR,video_list[video_current]);
     if(video_src_index != video_current || video_src_w <= 0 || video_src_h <= 0)
@@ -335,25 +315,30 @@ static int Video_StartAt(double start_pos,int preserve_pause)
         Video_GetSourceSize(path,&video_src_w,&video_src_h);
         video_src_index = video_current;
     }
-    Video_ComputeGeometry(&gx,&gy,&arg_x,&arg_y,&out_w,&out_h);
+    Video_ComputeGeometry(&gx,&gy,&out_w,&out_h);
+    area_h = video_fullscreen ? 480 : VIDEO_NORMAL_AREA_H;
     printf("视频画面区域：x=%d y=%d w=%d h=%d（源 %dx%d 旋转=%d 全屏=%d）\n",
            gx,gy,out_w,out_h,video_src_w,video_src_h,video_rotate,video_fullscreen);
 
     //先结束旧播放器，再把视频区域清成黑色
     MPlayer_Kill(&video_ctl);
-    clear_h = video_fullscreen ? 480 : VIDEO_NORMAL_AREA_H;
+    clear_h = area_h;
     Draw_Clear(0x000000);
     Draw_BlitRect(0,0,800,clear_h);
 
+    //此板 mplayer fbdev 的 -geometry x 偏移较大时不生效，改用 scale+expand 滤镜
+    //先把画面等比缩放到 out_w×out_h，再扩展成 800×area_h 的黑底画布并居中放置
     if(video_rotate)
     {
-        snprintf(args,sizeof(args),"-vf rotate=1 -geometry %d:%d -zoom -x %d -y %d \"%s\"",
-                 gx,gy,arg_x,arg_y,path);
+        snprintf(args,sizeof(args),
+                 "-vf rotate=1,scale=%d:%d,expand=800:%d:%d:%d -geometry 0:0 -zoom -x 800 -y %d \"%s\"",
+                 out_w,out_h,area_h,gx,gy,area_h,path);
     }
     else
     {
-        snprintf(args,sizeof(args),"-geometry %d:%d -zoom -x %d -y %d \"%s\"",
-                 gx,gy,arg_x,arg_y,path);
+        snprintf(args,sizeof(args),
+                 "-vf scale=%d:%d,expand=800:%d:%d:%d -geometry 0:0 -zoom -x 800 -y %d \"%s\"",
+                 out_w,out_h,area_h,gx,gy,area_h,path);
     }
     if(MPlayer_Launch(&video_ctl,args) != 0)
     {
@@ -402,23 +387,23 @@ static void Video_DrawUI(double display_pos,double length,int dragging)
     //第一行：序号+文件名；右侧音量与倍速（旋转时附加 ROT）
     if(video_count > 0)
     {
-        Video_ShortName(name,sizeof(name),video_list[video_current],20);
+        Video_ShortName(name,sizeof(name),video_list[video_current],500);
     }
     else
     {
         strcpy(name,"-");
     }
     snprintf(buf,sizeof(buf),"%02d/%02d  %s",video_current + 1,video_count,name);
-    Draw_Text(10,343,buf,2,0xF0F0F0);
+    Draw_Text(10,343,buf,1,0xF0F0F0);
     if(video_rotate)
     {
-        snprintf(buf,sizeof(buf),"VOL %d%% %.1fX ROT",video_volume,video_speed);
+        snprintf(buf,sizeof(buf),"音量 %d%%  %.1fX 旋转",video_volume,video_speed);
     }
     else
     {
-        snprintf(buf,sizeof(buf),"VOL %d%% %.1fX",video_volume,video_speed);
+        snprintf(buf,sizeof(buf),"音量 %d%%  %.1fX",video_volume,video_speed);
     }
-    Draw_TextRight(790,343,buf,2,0xE0E0E0);
+    Draw_TextRight(790,343,buf,1,0xE0E0E0);
 
     //第二行：进度条 + 时间
     if(length > 0.0)
@@ -451,7 +436,7 @@ static void Video_DrawUI(double display_pos,double length,int dragging)
     Draw_FormatTime(t1,sizeof(t1),(int)display_pos);
     Draw_FormatTime(t2,sizeof(t2),(int)(length + 0.5));
     snprintf(buf,sizeof(buf),"%s / %s",t1,t2);
-    Draw_Text(572,362,buf,2,0xE6E6E6);
+    Draw_Text(572,362,buf,1,0xE6E6E6);
 
     //按钮分隔线
     Draw_Rect(0,379,800,2,0x505050);
@@ -461,18 +446,18 @@ static void Video_DrawUI(double display_pos,double length,int dragging)
         Draw_Rect(vx,380,1,100,0x505050);
     }
 
-    labels[0] = "PREV";
-    labels[1] = "NEXT";
-    labels[2] = (video_state == 1) ? "PAUSE" : "PLAY";
-    labels[3] = "-5s";
-    labels[4] = "+5s";
-    labels[5] = "FULL";
-    labels[6] = "VOL-";
-    labels[7] = "VOL+";
-    labels[8] = "SPEED";
-    labels[9] = "ROT";
-    labels[10] = "LIST";
-    labels[11] = "EXIT";
+    labels[0] = "上一部";
+    labels[1] = "下一部";
+    labels[2] = (video_state == 1) ? "暂停" : "播放";
+    labels[3] = "快退5秒";
+    labels[4] = "快进5秒";
+    labels[5] = "全屏";
+    labels[6] = "音量-";
+    labels[7] = "音量+";
+    labels[8] = "倍速";
+    labels[9] = "旋转";
+    labels[10] = "列表";
+    labels[11] = "退出";
     for(int i = 0; i < 12; i++)
     {
         int row = i / 6;
@@ -482,7 +467,7 @@ static void Video_DrawUI(double display_pos,double length,int dragging)
         int by = 380 + row * 50;
         Draw_Rect(bx + 1,by + 1,bw - 2,48,0x181C24);
         Draw_Outline(bx,by,bw,50,1,0x506080);
-        Draw_TextCenter(bx + bw / 2,by + 17,labels[i],2,0xFFFFFF);
+        Draw_TextCenter(bx + bw / 2,by + 9,labels[i],2,0xFFFFFF);
     }
 
     Draw_BlitRect(0,VIDEO_BAR_Y,800,VIDEO_BAR_H);
@@ -518,11 +503,11 @@ static int Video_List_Show(int *page_ptr)
         Draw_Rect(120,0,2,60,0x505050);
         Draw_Rect(560,0,2,60,0x505050);
         Draw_Rect(660,0,2,60,0x505050);
-        snprintf(title,sizeof(title),"VIDEO LIST %d/%d",page + 1,pages);
-        Draw_TextCenter(340,22,title,2,0xFFFFFF);
-        Draw_TextCenter(60,22,"PREV",2,page > 0 ? 0xFFFFFF : 0x555555);
-        Draw_TextCenter(610,22,"NEXT",2,page + 1 < pages ? 0xFFFFFF : 0x555555);
-        Draw_TextCenter(730,22,"BACK",2,0xFFFFFF);
+        snprintf(title,sizeof(title),"视频列表 %d/%d",page + 1,pages);
+        Draw_TextCenter(340,22,title,1,0xFFFFFF);
+        Draw_TextCenter(60,22,"上一页",1,page > 0 ? 0xFFFFFF : 0x555555);
+        Draw_TextCenter(610,22,"下一页",1,page + 1 < pages ? 0xFFFFFF : 0x555555);
+        Draw_TextCenter(730,22,"返回",1,0xFFFFFF);
 
         for(int row = 0; row < VIDEO_LIST_ROWS; row++)
         {
@@ -532,11 +517,11 @@ static int Video_List_Show(int *page_ptr)
             {
                 break;
             }
-            char line[160];
-            char name[64];
-            Video_ShortName(name,sizeof(name),video_list[idx],40);
+            char line[512];
+            char name[480];
+            Video_ShortName(name,sizeof(name),video_list[idx],660);
             snprintf(line,sizeof(line),"%02d  %s",idx + 1,name);
-            Draw_Text(24,row_y + 27,line,2,idx == video_current ? 0x00E080 : 0xFFFFFF);
+            Draw_Text(24,row_y + 27,line,1,idx == video_current ? 0x00E080 : 0xFFFFFF);
             if(idx == video_current)
             {
                 Draw_Outline(6,row_y + 4,788,62,2,0x00CC66);

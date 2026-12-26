@@ -393,45 +393,46 @@ static void gallery_draw_back_button(void)
 {
     Draw_Rect(680,6,114,40,0x202A38);
     Draw_Outline(680,6,114,40,2,COLOR_TEXT);
-    Draw_TextCenter(737,18,"BACK",2,COLOR_TEXT);
+    Draw_TextCenter(737,18,"返回",1,COLOR_TEXT);
 }
 
 static void gallery_draw_info(int idx,int total,const char *name,int zoomed)
 {
-    char short_name[40];
-    char line[128];
+    char prefix[32];
+    char short_name[256];
+    char line[512];
+    const char *suffix;
+    int prefix_w, suffix_w, name_max;
 
     Draw_Rect(0,448,800,32,0x10141C);
     Draw_Rect(0,448,800,2,0x506080);
 
-    strncpy(short_name,name,30);
-    short_name[30] = '\0';
-    if(strlen(name) > 30)
+    snprintf(prefix,sizeof(prefix),"%d/%d  ",idx + 1,total);
+    suffix = zoomed ? "  [放大2倍]" : "";
+    prefix_w = Draw_TextWidth(prefix,1);
+    suffix_w = Draw_TextWidth(suffix,1);
+    name_max = 780 - prefix_w - suffix_w;
+    if(name_max < 16)
     {
-        short_name[28] = '.';
-        short_name[29] = '.';
+        name_max = 16;
     }
-    if(zoomed)
-    {
-        snprintf(line,sizeof(line),"%d/%d  %s  [ZOOM 2X]",idx + 1,total,short_name);
-    }
-    else
-    {
-        snprintf(line,sizeof(line),"%d/%d  %s",idx + 1,total,short_name);
-    }
-    Draw_Text(10,456,line,2,0xE6E6E6);
+    Draw_Truncate(short_name,sizeof(short_name),name,name_max,1);
+    snprintf(line,sizeof(line),"%s%s%s",prefix,short_name,suffix);
+    Draw_Text(10,456,line,1,0xE6E6E6);
 }
 
-//显示一条提示界面并等待点击右上角 BACK
+//显示一条提示界面并等待点击右上角返回
 static void gallery_message_screen(int touch_fd,const char *title,const char *detail)
 {
     UiTouchEvent ev;
 
     Draw_Clear(COLOR_BG);
-    Draw_TextCenter(400,180,title,3,COLOR_TEXT);
+    Draw_TextCenter(400,180,title,2,COLOR_TEXT);
     if(detail != NULL)
     {
-        Draw_TextCenter(400,230,detail,2,COLOR_DIM);
+        char detail_short[512];
+        Draw_Truncate(detail_short,sizeof(detail_short),detail,760,1);
+        Draw_TextCenter(400,230,detail_short,1,COLOR_DIM);
     }
     gallery_draw_back_button();
     Draw_BlitFull();
@@ -496,7 +497,7 @@ int gallery_view_run(int start_index)
 
     if(gallery_total <= 0)
     {
-        gallery_message_screen(touch_fd,"NO PHOTOS","PUT BMP FILES IN /root/project/photos");
+        gallery_message_screen(touch_fd,"没有图片","请把 BMP 图片放到 /root/project/photos");
         close(touch_fd);
         return 0;
     }
@@ -513,9 +514,9 @@ int gallery_view_run(int start_index)
 
     if(gallery_load(gallery_files[idx],&img) != 0)
     {
-        char detail[160];
-        snprintf(detail,sizeof(detail),"CANNOT OPEN: %s",gallery_files[idx]);
-        gallery_message_screen(touch_fd,"IMAGE ERROR",detail);
+        char detail[256];
+        snprintf(detail,sizeof(detail),"无法打开: %s",gallery_files[idx]);
+        gallery_message_screen(touch_fd,"图片打不开",detail);
         close(touch_fd);
         return 0;
     }
@@ -625,9 +626,9 @@ int gallery_view_run(int start_index)
                         }
                         if(gallery_load(gallery_files[idx],&img) != 0)
                         {
-                            char detail[160];
-                            snprintf(detail,sizeof(detail),"CANNOT OPEN: %s",gallery_files[idx]);
-                            gallery_message_screen(touch_fd,"IMAGE ERROR",detail);
+                            char detail[256];
+                            snprintf(detail,sizeof(detail),"无法打开: %s",gallery_files[idx]);
+                            gallery_message_screen(touch_fd,"图片打不开",detail);
                             close(touch_fd);
                             return 0;
                         }
@@ -653,7 +654,7 @@ int gallery_view_run(int start_index)
 static void gallery_draw_grid(int page)
 {
     int pages = (gallery_total + GRID_PAGE_SIZE - 1) / GRID_PAGE_SIZE;
-    char title[32];
+    char title[64];
 
     if(pages < 1)
     {
@@ -661,17 +662,17 @@ static void gallery_draw_grid(int page)
     }
     Draw_Clear(COLOR_BG);
 
-    //顶部栏：PREV | 标题 | NEXT | BACK
+    //顶部栏：上一页 | 标题 | 下一页 | 返回
     Draw_Rect(0,0,800,60,0x101828);
     Draw_Rect(0,60,800,2,COLOR_LINE);
     Draw_Rect(120,0,2,60,COLOR_LINE);
     Draw_Rect(560,0,2,60,COLOR_LINE);
     Draw_Rect(660,0,2,60,COLOR_LINE);
-    snprintf(title,sizeof(title),"PHOTOS %d/%d",page + 1,pages);
-    Draw_TextCenter(340,22,title,2,COLOR_TEXT);
-    Draw_TextCenter(60,22,"PREV",2,page > 0 ? COLOR_TEXT : 0x555555);
-    Draw_TextCenter(610,22,"NEXT",2,page + 1 < pages ? COLOR_TEXT : 0x555555);
-    Draw_TextCenter(730,22,"BACK",2,COLOR_TEXT);
+    snprintf(title,sizeof(title),"图片 %d/%d",page + 1,pages);
+    Draw_TextCenter(340,22,title,1,COLOR_TEXT);
+    Draw_TextCenter(60,22,"上一页",1,page > 0 ? COLOR_TEXT : 0x555555);
+    Draw_TextCenter(610,22,"下一页",1,page + 1 < pages ? COLOR_TEXT : 0x555555);
+    Draw_TextCenter(730,22,"返回",1,COLOR_TEXT);
 
     //3x3 格子分隔线（列 0~265/266~531/532~799，行 60~199/200~339/340~479）
     Draw_Rect(266,60,2,420,COLOR_LINE);
@@ -700,7 +701,7 @@ static void gallery_draw_grid(int page)
         }
         else
         {
-            Draw_TextCenter(cell_x + cell_w / 2,cell_y + 64,"ERR",2,COLOR_ERR);
+            Draw_TextCenter(cell_x + cell_w / 2,cell_y + 64,"打不开",1,COLOR_ERR);
         }
     }
 
@@ -723,7 +724,7 @@ int gallery_grid_run(void)
     }
     if(gallery_total <= 0)
     {
-        gallery_message_screen(touch_fd,"NO PHOTOS","PUT BMP FILES IN /root/project/photos");
+        gallery_message_screen(touch_fd,"没有图片","请把 BMP 图片放到 /root/project/photos");
         close(touch_fd);
         return 0;
     }

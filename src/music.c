@@ -110,21 +110,10 @@ static void Music_SaveVolume(void)
     }
 }
 
-//把文件名截短到适合界面显示的 ASCII 长度
-static void Music_ShortName(char *out,int out_size,const char *name)
+//把文件名按像素宽度截短（支持中文/英文/数字混合，保留完整字符）
+static void Music_ShortName(char *out,int out_size,const char *name,int max_width)
 {
-    int max_len = out_size - 1;
-    if(max_len > 44)
-    {
-        max_len = 44;
-    }
-    strncpy(out,name,max_len);
-    out[max_len] = '\0';
-    if((int)strlen(name) > max_len && max_len >= 2)
-    {
-        out[max_len - 2] = '.';
-        out[max_len - 1] = '.';
-    }
+    Draw_Truncate(out,out_size,name,max_width,1);
 }
 
 static void Music_ApplyVolume(void)
@@ -259,39 +248,39 @@ static void Music_DrawUI(double display_pos,double length,int dragging)
 
     if(music_state == 0)
     {
-        status = "STOPPED";
+        status = "未播放";
     }
     else if(music_state == 1)
     {
-        status = "PLAYING";
+        status = "播放中";
     }
     else
     {
-        status = "PAUSED";
+        status = "已暂停";
     }
 
     //第1行：曲目序号 + 播放状态
     if(music_count > 0)
     {
-        snprintf(buf,sizeof(buf),"TRACK %d/%d",music_current + 1,music_count);
+        snprintf(buf,sizeof(buf),"曲目 %d/%d",music_current + 1,music_count);
     }
     else
     {
-        snprintf(buf,sizeof(buf),"TRACK 0/0");
+        snprintf(buf,sizeof(buf),"曲目 0/0");
     }
-    Draw_Text(12,8,buf,2,0xF0F0F0);
-    Draw_TextRight(788,8,status,2,music_state == 1 ? 0x7CFC8C : (music_state == 2 ? 0xFFD070 : 0xAAAAAA));
+    Draw_Text(12,8,buf,1,0xF0F0F0);
+    Draw_TextRight(788,8,status,1,music_state == 1 ? 0x7CFC8C : (music_state == 2 ? 0xFFD070 : 0xAAAAAA));
 
-    //第2行：曲目文件名
+    //第2行：曲目文件名（中文/英文/数字均可）
     if(music_count > 0)
     {
-        Music_ShortName(name,sizeof(name),music_list[music_current]);
+        Music_ShortName(name,sizeof(name),music_list[music_current],760);
     }
     else
     {
         strcpy(name,"-");
     }
-    Draw_Text(12,30,name,2,0xCCCCCC);
+    Draw_Text(12,30,name,1,0xCCCCCC);
 
     //进度条
     if(length > 0.0)
@@ -326,34 +315,34 @@ static void Music_DrawUI(double display_pos,double length,int dragging)
     Draw_FormatTime(t1,sizeof(t1),(int)display_pos);
     Draw_FormatTime(t2,sizeof(t2),(int)(length + 0.5));
     snprintf(buf,sizeof(buf),"%s / %s",t1,t2);
-    Draw_Text(12,84,buf,2,0xE0E0E0);
+    Draw_Text(12,84,buf,1,0xE0E0E0);
     if(music_mode == 0)
     {
-        mode_text = "LOOP";
+        mode_text = "顺序";
     }
     else if(music_mode == 1)
     {
-        mode_text = "ONE";
+        mode_text = "单曲";
     }
     else
     {
-        mode_text = "RAND";
+        mode_text = "随机";
     }
-    snprintf(buf,sizeof(buf),"VOL %d%%  MODE %s",music_volume,mode_text);
-    Draw_TextRight(788,84,buf,2,0xE0E0E0);
+    snprintf(buf,sizeof(buf),"音量 %d%%  模式 %s",music_volume,mode_text);
+    Draw_TextRight(788,84,buf,1,0xE0E0E0);
 
     //分隔线
     Draw_Rect(0,MUSIC_BTN_Y0 - 2,800,2,0x505050);
 
-    //2行x4列按钮
-    labels[0] = "PREV";
-    labels[1] = (music_state == 1) ? "PAUSE" : "PLAY";
-    labels[2] = "NEXT";
-    labels[3] = "MODE";
-    labels[4] = "VOL-";
-    labels[5] = "VOL+";
-    labels[6] = "LIST";
-    labels[7] = "EXIT";
+    //2行x4列按钮（中文标签，scale=2 即 32 像素高）
+    labels[0] = "上一首";
+    labels[1] = (music_state == 1) ? "暂停" : "播放";
+    labels[2] = "下一首";
+    labels[3] = "模式";
+    labels[4] = "音量-";
+    labels[5] = "音量+";
+    labels[6] = "列表";
+    labels[7] = "退出";
     for(int i = 0; i < 8; i++)
     {
         int row = i / 4;
@@ -362,7 +351,7 @@ static void Music_DrawUI(double display_pos,double length,int dragging)
         int by = MUSIC_BTN_Y0 + row * MUSIC_BTN_ROW_H;
         Draw_Rect(bx + 2,by + 2,MUSIC_BTN_COL_W - 4,MUSIC_BTN_ROW_H - 4,0x181C24);
         Draw_Outline(bx,by,MUSIC_BTN_COL_W,MUSIC_BTN_ROW_H,2,0x506080);
-        Draw_TextCenter(bx + MUSIC_BTN_COL_W / 2,by + (MUSIC_BTN_ROW_H - 24) / 2,labels[i],3,0xFFFFFF);
+        Draw_TextCenter(bx + MUSIC_BTN_COL_W / 2,by + (MUSIC_BTN_ROW_H - 32) / 2,labels[i],2,0xFFFFFF);
     }
 
     Draw_BlitFull();
@@ -398,11 +387,11 @@ static int Music_List_Show(int *page_ptr)
         Draw_Rect(120,0,2,60,0x505050);
         Draw_Rect(560,0,2,60,0x505050);
         Draw_Rect(660,0,2,60,0x505050);
-        snprintf(title,sizeof(title),"MUSIC LIST %d/%d",page + 1,pages);
-        Draw_TextCenter(340,22,title,2,0xFFFFFF);
-        Draw_TextCenter(60,22,"PREV",2,page > 0 ? 0xFFFFFF : 0x555555);
-        Draw_TextCenter(610,22,"NEXT",2,page + 1 < pages ? 0xFFFFFF : 0x555555);
-        Draw_TextCenter(730,22,"BACK",2,0xFFFFFF);
+        snprintf(title,sizeof(title),"音乐列表 %d/%d",page + 1,pages);
+        Draw_TextCenter(340,22,title,1,0xFFFFFF);
+        Draw_TextCenter(60,22,"上一页",1,page > 0 ? 0xFFFFFF : 0x555555);
+        Draw_TextCenter(610,22,"下一页",1,page + 1 < pages ? 0xFFFFFF : 0x555555);
+        Draw_TextCenter(730,22,"返回",1,0xFFFFFF);
 
         for(int row = 0; row < MUSIC_LIST_ROWS; row++)
         {
@@ -412,11 +401,11 @@ static int Music_List_Show(int *page_ptr)
             {
                 break;
             }
-            char line[160];
-            char name[64];
-            Music_ShortName(name,sizeof(name),music_list[idx]);
+            char line[512];
+            char name[480];
+            Music_ShortName(name,sizeof(name),music_list[idx],660);
             snprintf(line,sizeof(line),"%02d  %s",idx + 1,name);
-            Draw_Text(24,row_y + 27,line,2,idx == music_current ? 0x00E080 : 0xFFFFFF);
+            Draw_Text(24,row_y + 27,line,1,idx == music_current ? 0x00E080 : 0xFFFFFF);
             if(idx == music_current)
             {
                 Draw_Outline(6,row_y + 4,788,62,2,0x00CC66);

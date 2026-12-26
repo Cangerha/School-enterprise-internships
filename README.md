@@ -10,7 +10,7 @@
   - **视频**：扫描 `/root/project/video/*.avi`；按原比例黑边显示、进度条点击/拖动（绝对 seek）、快退/快进 5 秒、倍速（1.0x/1.5x/2.0x/0.5x）、全屏切换、旋转 90°、音量±与记忆、动态信息栏、动态分页列表、暂停/继续、自动下一部
   - **图片**：动态扫描 `/root/project/photos/*.bmp`（支持任意分辨率 24/32 位、顶向下/底向上 BMP）；单图查看支持左右滑切换、上滑返回、双击放大到 2 倍、放大后单指拖动平移、再次双击还原、右上角 BACK 返回按钮、底部张数/文件名/缩放状态；九宫格多图预览支持动态缩略图与分页（每页 9 张）；保留幻灯片轮播 `1/2/3.bmp`
 - **游戏**（游戏模块由组员 B 实现）：雷霆战机（`plane_war.c`）、华容道（`hrd.c`）、游戏音效（`sfx.c` + `assets/sfx/*.wav`）
-- **公共模块**：触摸分区（`ui_hit.c`）、原始触摸 DOWN/MOVE/UP 事件（`ui_touch.c`）、软件后备缓冲 + 8×8 ASCII 点阵字库（`draw.c`/`font8x8.h`）、自然排序（`strutil.c`）、独立 mplayer 控制器（`mplayer_ctl.c`：FIFO 控制 + PID 管理 + `ANS_TIME_POSITION`/`ANS_LENGTH` 进度解析）
+- **公共模块**：触摸分区（`ui_hit.c`）、原始触摸 DOWN/MOVE/UP 事件（`ui_touch.c`）、软件后备缓冲 + 16px 中英文点阵字库（`draw.c` + `assets/fonts/font16.bin`，中文按钮/提示与中文/英文/数字文件名，支持 UTF-8 与 GBK 文件名）、自然排序（`strutil.c`）、独立 mplayer 控制器（`mplayer_ctl.c`：FIFO 控制 + PID 管理 + `ANS_TIME_POSITION`/`ANS_LENGTH` 进度解析）
 
 ## 目录结构
 
@@ -23,7 +23,7 @@
 │  ├─ ui_hit.h              各界面触摸分区判断
 │  ├─ music.h / video.h     音乐/视频模块接口
 │  ├─ gallery.h             动态图库接口
-│  ├─ draw.h / font8x8.h    动态绘制、8×8 ASCII 点阵字库
+│  ├─ draw.h                动态绘制（内存后备缓冲、16px 中英文点阵、UTF-8/GBK 解码、宽度截断）
 │  ├─ ui_touch.h            非阻塞 DOWN/MOVE/UP 触摸事件
 │  ├─ strutil.h             文件名自然排序
 │  ├─ mplayer_ctl.h         独立 mplayer 控制器
@@ -41,6 +41,7 @@
 │  ├─ plane_war.c / graph.c / hrd.c / sfx.c             游戏与音效（组员 B）
 ├─ assets/
 │  ├─ photos/               相册图片（当前 16 张 800×480 BMP，1.bmp~16.bmp）
+│  ├─ fonts/font16.bin      16px 中英文点阵字库（95 个 ASCII + 21791 个 GBK 汉字，约 810KB）
 │  ├─ 1/2/3.bmp             幻灯片保留素材
 │  ├─ boot1/2.bmp、login.bmp、slide.bmp、main.bmp、tools.bmp、picture_menu.bmp、games.bmp 等静态界面素材
 │  └─ sfx/                  游戏音效 wav（15 个）
@@ -60,9 +61,10 @@
 
 1. 将编译生成的 `main` 与 `assets/` 下的静态 BMP 复制到开发板 `/root/project/`；
 2. 将 `assets/photos/` 下全部图片放到 `/root/project/photos/`（根目录同时保留 `1/2/3.bmp` 供幻灯片使用）；
-3. `/root/project/music/` 放 mp3，`/root/project/video/` 放 avi，`/root/project/sfx/` 放 wav；
-4. 启动：`cd /root/project && ./main > /tmp/main.log 2>&1 &`；
-5. 运行后会生成音量记忆文件 `.music_volume`、`.video_volume`，删除可恢复默认音量 100%。
+3. **将 `assets/fonts/font16.bin` 放到 `/root/project/fonts/font16.bin`**（动态中文界面与中文文件名显示依赖该字库，缺失时中文会显示为 `?`）；
+4. `/root/project/music/` 放 mp3（文件名可为中文、英文或数字），`/root/project/video/` 放 avi，`/root/project/sfx/` 放 wav；
+5. 启动：`cd /root/project && ./main > /tmp/main.log 2>&1 &`；
+6. 运行后会生成音量记忆文件 `.music_volume`、`.video_volume`，删除可恢复默认音量 100%。
 
 ## 操作说明
 
@@ -77,12 +79,12 @@
 | 视频列表 | 点行切换视频；顶部 PREV/NEXT 翻页（每页 6 部）；BACK 返回 |
 | 游戏菜单 | 左上半屏雷霆战机、右上半屏华容道、底部返回 |
 
-> 动态界面文字为 8×8 ASCII 点阵字体（英文/数字/符号），非 ASCII 文件名显示为 `?`；音乐/视频/相册文件名建议使用英文或数字。
+> 动态界面按钮/提示/状态/列表均为中文，由 16px 点阵字库实时绘制；音乐/视频/相册文件名支持中文、英文、数字混合（UTF-8 与 GBK 编码均可正确显示），过长文件名自动截断并补 `..`。
 
 ## 当前状态与已知问题
 
-- 已完成并验证：开机扫光、登录/解锁、两级菜单、动态图库（16 张分页九宫格/单图查看/双击放大拖动/返回）、音乐第一轮（动态界面/真实进度/进度条拖动/循环/音量/动态列表）、游戏入口与旧版主流程
-- 待上板验证：音乐暂停修复（此版 mplayer 的 FIFO `pause` 无效，已改为 `SIGSTOP/SIGCONT`），新版视频全部功能（比例适配/全屏/旋转/倍速/±5秒/进度拖动/动态列表等）
+- 已完成并上板验证：开机扫光、登录/解锁、两级菜单；动态图库（16 张分页九宫格/单图查看/双击放大/拖动/返回/自然排序/多分辨率 BMP）；音乐（动态中文界面、真实进度、进度条拖动、暂停冻结、暂停中拖动、循环模式、音量记忆、动态列表、自动下一首）；视频（等比黑边显示、进度条拖动、快退/快进 5 秒、倍速、全屏、旋转、暂停、动态列表、音量记忆、自动下一部）；游戏入口与旧版主流程
+- 说明：视频居中/黑边使用 `scale+expand` 滤镜实现（避免此板 mplayer fbdev 大偏移 `-geometry` 不生效）；暂停/继续使用 `SIGSTOP/SIGCONT`（此版 mplayer FIFO `pause` 不能冻结进度）
 - 密码锁：由组员 A 实现，`main.c` 已预留接入位置，尚未合入
 - 游戏音效：`sfx.c` 调用 `aplay`，板端缺少该工具时音效不发声（不影响游戏画面与返回）
 - 图库按需求仅支持 BMP，不做 JPG/PNG 适配；幻灯片未改动，仍播放根目录 `1/2/3.bmp`
