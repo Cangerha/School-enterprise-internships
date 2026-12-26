@@ -34,34 +34,32 @@ int Ui_Main_Zone(int x,int y)
     return -1;
 }
 
-//2x2 宫格菜单：按列和行分成四个区域
-int Ui_Grid2x2_Zone(int x,int y)
+//二级菜单（左侧视觉 + 右侧 4 行半透明按钮）：0~3 分别为第 1~4 行按钮，-1 无效
+int Ui_MenuList_Zone(int x,int y)
 {
     if(ui_point_valid(x,y) == 0)
     {
         return -1;
     }
-    int col = x / 400;
-    int row = y / 240;
-    return row * 2 + col;
+    if(x < 434 || x > 790 || y < 86 || y > 389)
+    {
+        return -1;
+    }
+    return (y - 86) / 76;
 }
 
-//游戏菜单：上方左右两个游戏，底部一行为返回
+//游戏菜单（左侧视觉 + 右侧 3 行半透明按钮）：0 雷霆战机，1 华容道，2 返回，-1 无效
 int Ui_Games_Zone(int x,int y)
 {
     if(ui_point_valid(x,y) == 0)
     {
         return -1;
     }
-    if(y >= 400)
+    if(x < 434 || x > 790 || y < 96 || y > 383)
     {
-        return 2;
+        return -1;
     }
-    if(x < 400)
-    {
-        return 0;
-    }
-    return 1;
+    return (y - 96) / 96;
 }
 
 //九宫格预览：顶部60像素为标题栏，右侧为返回按钮，下面3x3为图片格子

@@ -23,8 +23,8 @@
 // 浅色主题下黑色文字判定：低亮度且低饱和度（排除彩色图标与浅色背景）
 #define SHINE_TEXT_MAX_LUMA 90
 #define SHINE_TEXT_MAX_SAT 45
-// 深色连通块面积上限：超过视为黑色图标/图形块，不参与扫光（文字单字约 700 像素）
-#define SHINE_TEXT_MAX_COMPONENT 1200
+// 深色连通块面积上限：超过视为黑色图标/图形块，不参与扫光（文字单字约 530 像素，最小黑色图标圆块约 1150 像素）
+#define SHINE_TEXT_MAX_COMPONENT 800
 // 最多记录的大块外接矩形数量（黑色图标、Logo 色块等）
 #define SHINE_MAX_BIG_RECTS 32
 
