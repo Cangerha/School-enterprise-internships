@@ -1,4 +1,5 @@
 #include "main.h"
+#include "process_manager.h"
 #include <string.h>
 #include <dirent.h>
 #include <time.h>
@@ -51,6 +52,7 @@ static int music_current = 0;
 static int music_volume = 100;
 static int music_mode = 0;//0 顺序循环 1 单曲循环 2 随机
 static int music_state = 0;//0 未播放 1 播放中 2 暂停中
+static int music_background_restart = 0;
 static MPlayerCtl music_ctl;
 //暂停状态下拖动进度时，临时恢复播放器处理 seek 后再次暂停的截止时间
 static long long music_pause_resume_deadline = 0;
@@ -561,6 +563,16 @@ int music_run(void)
                 int ddy = ev.y - down_y;
                 down = 0;
 
+                if(down_y >= 390 && ddy <= -90)
+                {
+                    printf("音乐进入后台任务\n");
+                    music_background_restart = 1;
+                    dragging = 0;
+                    AppTask_BackgroundNow();
+                    need_redraw = 1;
+                    continue;
+                }
+
                 if(dragging)
                 {
                     double ratio = (double)(ev.x - MUSIC_PROGRESS_X) / MUSIC_PROGRESS_W;
@@ -627,8 +639,16 @@ int music_run(void)
                             }
                             else
                             {
-                                //暂停期间播放器已经结束，按循环模式切到下一首
-                                Music_NextByMode();
+                                if(music_background_restart)
+                                {
+                                    music_background_restart = 0;
+                                    printf("后台恢复当前曲目\n");
+                                }
+                                else
+                                {
+                                    //暂停期间播放器已经结束，按循环模式切到下一首
+                                    Music_NextByMode();
+                                }
                                 if(Music_StartTrack(&start_delay) == 0)
                                 {
                                     last_query_ms = 0;
@@ -706,9 +726,10 @@ int music_run(void)
                     }
                     else if(zone == 7)//退出
                     {
-                        printf("退出播放\n");
-                        running = 0;
-                        break;
+                        printf("进入后台任务\n");
+                        music_background_restart = 1;
+                        AppTask_BackgroundNow();
+                        need_redraw = 1;
                     }
                 }
             }
@@ -743,8 +764,16 @@ int music_run(void)
         }
         else if(music_state == 1 && music_ctl.pid > 0 && MPlayer_Alive(&music_ctl) == 0)
         {
-            printf("音乐播放结束，自动切换\n");
-            Music_NextByMode();
+            if(music_background_restart)
+            {
+                music_background_restart = 0;
+                printf("后台恢复当前曲目\n");
+            }
+            else
+            {
+                printf("音乐播放结束，自动切换\n");
+                Music_NextByMode();
+            }
             if(Music_StartTrack(&start_delay) == 0)
             {
                 last_query_ms = 0;

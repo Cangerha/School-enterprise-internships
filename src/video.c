@@ -1,4 +1,5 @@
 #include "main.h"
+#include "process_manager.h"
 #include <string.h>
 #include <dirent.h>
 #include <signal.h>
@@ -46,6 +47,7 @@ static int video_count = 0;
 static int video_current = 0;
 static int video_volume = 100;
 static int video_state = 1;//1 播放中 2 暂停中 0 未启动/失败
+static int video_background_restart = 0;
 static int video_fullscreen = 0;
 static int video_rotate = 0;
 static double video_speed = 1.0;
@@ -713,6 +715,16 @@ int video_run(void)
                 int ddy = ev.y - down_y;
                 down = 0;
 
+                if(down_y >= 390 && ddy <= -90)
+                {
+                    printf("视频进入后台任务\n");
+                    video_background_restart = 1;
+                    dragging = 0;
+                    AppTask_BackgroundNow();
+                    need_redraw = 1;
+                    continue;
+                }
+
                 if(dragging)
                 {
                     double ratio = (double)(ev.x - VIDEO_PROGRESS_X) / VIDEO_PROGRESS_W;
@@ -790,8 +802,16 @@ int video_run(void)
                             }
                             else
                             {
-                                //暂停期间播放器已经结束，自动切到下一部
-                                video_current = (video_current + 1) % video_count;
+                                if(video_background_restart)
+                                {
+                                    video_background_restart = 0;
+                                    printf("后台恢复当前视频\n");
+                                }
+                                else
+                                {
+                                    //暂停期间播放器已经结束，自动切到下一部
+                                    video_current = (video_current + 1) % video_count;
+                                }
                                 video_state = 1;
                                 if(Video_StartAt(0.0,0) == 0)
                                 {
@@ -929,9 +949,10 @@ int video_run(void)
                     }
                     else if(zone == 11)//退出
                     {
-                        printf("退出视频播放\n");
-                        running = 0;
-                        break;
+                        printf("视频进入后台任务\n");
+                        video_background_restart = 1;
+                        AppTask_BackgroundNow();
+                        need_redraw = 1;
                     }
                 }
             }
@@ -972,8 +993,16 @@ int video_run(void)
         }
         else if(video_state == 1 && video_ctl.pid > 0 && MPlayer_Alive(&video_ctl) == 0)
         {
-            printf("视频播放结束，自动下一部\n");
-            video_current = (video_current + 1) % video_count;
+            if(video_background_restart)
+            {
+                video_background_restart = 0;
+                printf("后台恢复当前视频\n");
+            }
+            else
+            {
+                printf("视频播放结束，自动下一部\n");
+                video_current = (video_current + 1) % video_count;
+            }
             video_state = 1;
             if(Video_StartAt(0.0,0) == 0)
             {

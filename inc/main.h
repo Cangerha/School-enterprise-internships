@@ -58,6 +58,8 @@ int picture_bmp_shine(char *pathname, int rounds);
 int picture_bmp_shine_color(char *pathname, int rounds, int shine_color);
 // 显示页面并播放扫光，同时等待一次点击：扫光期间触摸立即响应，点击后立即停止扫光
 int picture_bmp_shine_wait_touch(char *pathname, int rounds, int shine_color, int *x, int *y);
+// 显示页面并播放扫光，同时等待点击或底部上滑手势：*swipe_up=0 点击返回按下坐标，=1 底部上滑
+int picture_bmp_shine_wait_gesture(char *pathname, int rounds, int shine_color, int *x, int *y, int *swipe_up);
 
 // 主界面与菜单页面进入时的扫光效果（浅色页面下为白色文字扫光）
 #define PAGE_SHINE_COLOR 0xFFFFFF

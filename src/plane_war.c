@@ -20,6 +20,7 @@
 #include "../inc/graph.h"
 #include "../inc/plane_war.h"
 #include "../inc/sfx.h"
+#include "../inc/process_manager.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -133,7 +134,9 @@ typedef struct
     int fd;
     int down;
     int tapped;   /* 本帧内是否发生过一次按下事件（快速点击也可识别） */
+    int released;
     int x, y;
+    int press_x, press_y;
     int have_x, have_y;
     int min_x, max_x, min_y, max_y;
 } touch_t;
@@ -225,6 +228,12 @@ static void touch_poll(touch_t *t)
                 if (!was_down && t->down)
                 {
                     t->tapped = 1;
+                    t->press_x = t->x;
+                    t->press_y = t->y;
+                }
+                else if (was_down && !t->down)
+                {
+                    t->released = 1;
                 }
             }
         }
@@ -235,6 +244,12 @@ static void touch_poll(touch_t *t)
             if (!was_down && t->down)
             {
                 t->tapped = 1;
+                t->press_x = t->x;
+                t->press_y = t->y;
+            }
+            else if (was_down && !t->down)
+            {
+                t->released = 1;
             }
         }
     }
@@ -1824,7 +1839,7 @@ static void game_frame(float dt, const touch_t *touch, int tap)
             else if (in_menu_exit(touch->x, touch->y))
             {
                 sfx_play(SFX_CLICK);
-                g_running = 0;
+                AppTask_BackgroundNow();
             }
         }
     }
@@ -1870,7 +1885,7 @@ static void game_frame(float dt, const touch_t *touch, int tap)
             else if (in_quit_button(touch->x, touch->y))
             {
                 sfx_play(SFX_CLICK);
-                g_running = 0;
+                AppTask_BackgroundNow();
             }
         }
     }
@@ -1917,6 +1932,7 @@ int plane_war_run(void)
     double last = now_seconds();
     while (g_running)
     {
+        touch.released = 0;
         double now = now_seconds();
         float dt = (float)(now - last);
         last = now;
@@ -1930,13 +1946,23 @@ int plane_war_run(void)
         }
 
         touch_poll(&touch);
+        if(touch.released && touch.press_y >= g.height - 90 &&
+           touch.y <= touch.press_y - 90)
+        {
+            touch.tapped = 0;
+            AppTask_BackgroundNow();
+            last = now_seconds();
+            continue;
+        }
         int tap = touch.tapped;
         touch.tapped = 0;
 
         /* 结束界面左上角 BACK 按钮返回主菜单 */
         if (is_back_tap(tap, &touch))
         {
-            break;
+            AppTask_BackgroundNow();
+            last = now_seconds();
+            continue;
         }
 
         game_frame(dt, &touch, tap);

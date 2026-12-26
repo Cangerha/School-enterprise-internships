@@ -6,6 +6,35 @@
 #include "hrd.h"
 #include "gallery.h"
 #include "ui_hit.h"
+#include "process_manager.h"
+
+//把图片相关功能包成独立后台任务入口
+static int menu_gallery_view_task(void)
+{
+    return gallery_view_run(0);
+}
+
+static int menu_gallery_grid_task(void)
+{
+    return gallery_grid_run();
+}
+
+static int menu_slideshow_task(void)
+{
+    Play_Slideshow();
+    return 0;
+}
+
+//显示菜单页并等待一次点击；底部上滑打开最近任务后继续等待
+static int menu_wait_page_touch(const char *page,int *x,int *y,int *show_shine)
+{
+    if(AppTask_WaitPageTouch(page,*show_shine,x,y) != 0)
+    {
+        return -1;
+    }
+    *show_shine = 0;
+    return 0;
+}
 
 //实用工具二级菜单：左侧视觉，右侧竖排按钮 音乐 / 视频 / 图片 / 返回
 int tools_menu_run(void)
@@ -16,47 +45,35 @@ int tools_menu_run(void)
 
     while(1)//循环显示菜单，子功能退出后回到这里
     {
-        if(show_shine)
+        if(menu_wait_page_touch("/root/project/menu/tools.bmp",&x,&y,&show_shine) != 0)
         {
-            if(picture_bmp_shine_wait_touch("/root/project/menu/tools.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
-            {
-                printf("实用工具菜单显示失败了\n");
-                return -1;
-            }
-            show_shine = 0;
+            printf("实用工具菜单显示失败了\n");
+            return -1;
         }
 
         zone = Ui_MenuList_Zone(x,y);
         if(zone == 0)//第1行：音乐
         {
             printf("进入音乐界面\n");
-            music_run();
+            if(AppTask_Run("音乐",music_run) == 1) return 1;
             show_shine = 1; //子功能返回后重播扫光
         }
         else if(zone == 1)//第2行：视频
         {
             printf("进入视频界面\n");
-            video_run();
+            if(AppTask_Run("视频",video_run) == 1) return 1;
             show_shine = 1;
         }
         else if(zone == 2)//第3行：图片
         {
             printf("进入图片界面\n");
-            picture_menu_run();
+            if(picture_menu_run() == 1) return 1;
             show_shine = 1;
         }
         else if(zone == 3)//第4行：返回主界面
         {
             printf("返回主界面\n");
             break;
-        }
-        else
-        {
-            //点击左侧视觉区或空隙：保持当前界面，直接等待下一次点击（不重播扫光）
-            if(Get_Touch_Data(&x,&y) != 0)
-            {
-                return -1;
-            }
         }
     }
 
@@ -72,47 +89,35 @@ int picture_menu_run(void)
 
     while(1)//循环显示图片菜单，各功能退出后回到这里
     {
-        if(show_shine)
+        if(menu_wait_page_touch("/root/project/menu/picture_menu.bmp",&x,&y,&show_shine) != 0)
         {
-            if(picture_bmp_shine_wait_touch("/root/project/menu/picture_menu.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
-            {
-                printf("图片菜单显示失败了\n");
-                return -1;
-            }
-            show_shine = 0;
+            printf("图片菜单显示失败了\n");
+            return -1;
         }
 
         zone = Ui_MenuList_Zone(x,y);
         if(zone == 0)//第1行：单图浏览（动态扫描相册，任意尺寸BMP）
         {
             printf("单图浏览\n");
-            gallery_view_run(0);
+            if(AppTask_Run("图片浏览",menu_gallery_view_task) == 1) return 1;
             show_shine = 1; //子功能返回后重播扫光
         }
         else if(zone == 1)//第2行：多图预览（九宫格分页）
         {
             printf("多图预览\n");
-            gallery_grid_run();
+            if(AppTask_Run("图片九宫格",menu_gallery_grid_task) == 1) return 1;
             show_shine = 1;
         }
         else if(zone == 2)//第3行：幻灯片
         {
             printf("幻灯片播放\n");
-            Play_Slideshow();
+            if(AppTask_Run("幻灯片",menu_slideshow_task) == 1) return 1;
             show_shine = 1;
         }
         else if(zone == 3)//第4行：返回实用工具
         {
             printf("返回实用工具菜单\n");
             break;
-        }
-        else
-        {
-            //点击左侧视觉区或空隙：保持当前界面，直接等待下一次点击（不重播扫光）
-            if(Get_Touch_Data(&x,&y) != 0)
-            {
-                return -1;
-            }
         }
     }
 
@@ -126,43 +131,31 @@ int game_menu_run(void)
     int zone = -1;
     int show_shine = 1;
 
-    while(1)//循环显示游戏菜单，游戏退出后回到这里
+    while(1)//循环显示菜单，游戏退出后回到这里
     {
-        if(show_shine)
+        if(menu_wait_page_touch("/root/project/menu/games.bmp",&x,&y,&show_shine) != 0)
         {
-            if(picture_bmp_shine_wait_touch("/root/project/menu/games.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
-            {
-                printf("游戏菜单显示失败了\n");
-                return -1;
-            }
-            show_shine = 0;
+            printf("游戏菜单显示失败了\n");
+            return -1;
         }
 
         zone = Ui_Games_Zone(x,y);
         if(zone == 0)//第1行：雷霆战机
         {
             printf("进入雷霆战机\n");
-            plane_war_run();
+            if(AppTask_Run("雷霆战机",plane_war_run) == 1) return 1;
             show_shine = 1; //游戏退出后重播扫光
         }
         else if(zone == 1)//第2行：华容道
         {
             printf("进入华容道\n");
-            hrd_run();
+            if(AppTask_Run("华容道",hrd_run) == 1) return 1;
             show_shine = 1;
         }
         else if(zone == 2)//第3行：返回主界面
         {
             printf("返回主界面\n");
             break;
-        }
-        else
-        {
-            //点击左侧视觉区或空隙：保持当前界面，直接等待下一次点击（不重播扫光）
-            if(Get_Touch_Data(&x,&y) != 0)
-            {
-                return -1;
-            }
         }
     }
 

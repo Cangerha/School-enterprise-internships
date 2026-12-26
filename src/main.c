@@ -4,35 +4,49 @@
 #include "video.h"
 #include "menu.h"
 #include "ui_hit.h"
+#include "process_manager.h"
 
-//检查幻灯片播放期间是否有触摸按下/松开
-int Touch_Check_Slideshow(int touch_fd,int *pressed,int *released)
+//检查幻灯片播放期间是否有触摸按下/松开；返回2表示底部上滑进入后台
+int Touch_Check_Slideshow(int touch_fd,int *pressed,int *released,int *start_y,int *last_y)
 {
     struct input_event touch_event;
     while(read(touch_fd,&touch_event,sizeof(touch_event)) == sizeof(touch_event))
     {
-        if(touch_event.type == EV_KEY && touch_event.code == BTN_TOUCH)
+        if(touch_event.type == EV_ABS && touch_event.code == ABS_Y)
+        {
+            *last_y = touch_event.value * 480 / 600;
+        }
+        else if(touch_event.type == EV_KEY && touch_event.code == BTN_TOUCH)
         {
             if(touch_event.value == 1)
             {
                 *pressed = 1;
+                *start_y = *last_y;
             }
             else if(touch_event.value == 0 && *pressed == 1)
             {
                 *released = 1;
+                *pressed = 0;
+                if(*start_y >= 380 && *last_y <= *start_y - 90)
+                {
+                    return 2;
+                }
+                return 1;
             }
         }
     }
     return 0;
 }
 
-//幻灯片播放：播放过程中触摸一次可提前返回主界面
+//幻灯片播放：播放过程中触摸一次可提前结束；底部上滑进入后台任务
 void Play_Slideshow(void)
 {
     int touch_fd = open("/dev/input/event0",O_RDONLY | O_NONBLOCK);
     int pressed = 0;
     int released = 0;
     int interrupted = 0;
+    int start_y = 0;
+    int last_y = 0;
 
     for(int num = 1; num <= 3 && interrupted == 0; num++)
     {
@@ -50,8 +64,12 @@ void Play_Slideshow(void)
             usleep(50000);
             if(touch_fd >= 0)
             {
-                Touch_Check_Slideshow(touch_fd,&pressed,&released);
-                if(pressed == 1)
+                int touch_result = Touch_Check_Slideshow(touch_fd,&pressed,&released,&start_y,&last_y);
+                if(touch_result == 2)
+                {
+                    AppTask_BackgroundNow();
+                }
+                else if(touch_result == 1)
                 {
                     interrupted = 1;
                     break;
@@ -66,7 +84,7 @@ void Play_Slideshow(void)
         while(interrupted == 1 && released == 0)
         {
             usleep(10000);
-            Touch_Check_Slideshow(touch_fd,&pressed,&released);
+            Touch_Check_Slideshow(touch_fd,&pressed,&released,&start_y,&last_y);
         }
 
         struct input_event touch_event;
@@ -95,42 +113,36 @@ int main()
     }
     printf("密码正确，登录成功\n");
 
-    //1.主界面：左侧为 Logo，右侧为“实用工具”/“游戏”两个按钮
-    //2.触摸屏：点击右侧按钮进入对应二级菜单，菜单返回后重新显示主界面；
-    //  点击 Logo 或空白区域只保持当前界面继续等待点击，不重播扫光
+    //1.主界面：左侧为 Logo，右侧为“实用工具”/“游戏”两个按钮；
+    //  底部上滑打开最近任务，点击非按钮区域保持当前界面等待下一次点击
     while(1)
     {
-        if(picture_bmp_shine_wait_touch("/root/project/menu/main.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
-        {
-            printf("主界面显示失败了\n");
-            return -1;
-        }
-
+        int show_shine = 1;
         while(1)
         {
+            if(AppTask_WaitPageTouch("/root/project/menu/main.bmp",show_shine,&x,&y) != 0)
+            {
+                printf("主界面显示失败了\n");
+                return -1;
+            }
+            show_shine = 0;
+
             int zone = Ui_Main_Zone(x,y);
             if(zone == 0)//右侧上方：实用工具
             {
                 printf("进入实用工具\n");
                 tools_menu_run();
-                break;
+                show_shine = 1;
+                continue;
             }
             if(zone == 1)//右侧下方：游戏
             {
                 printf("进入游戏\n");
                 game_menu_run();
-                break;
+                show_shine = 1;
+                continue;
             }
-            //点击非按钮区域：保持主界面显示，直接等待下一次点击
-            if(picture_bmp_show("/root/project/menu/main.bmp") != 0)
-            {
-                printf("主界面显示失败了\n");
-                return -1;
-            }
-            if(Get_Touch_Data(&x,&y) != 0)
-            {
-                return -1;
-            }
+            //点击非按钮区域：保持主界面显示，直接等待下一次点击（不重播扫光）
         }
     }
 

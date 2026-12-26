@@ -1,4 +1,5 @@
 #include "main.h"
+#include "process_manager.h"
 #include <string.h>
 #include <dirent.h>
 #include <time.h>
@@ -648,8 +649,10 @@ int gallery_view_run(int start_index)
                 {
                     if(Ui_Gallery_View_Back(ev.x,ev.y))
                     {
-                        running = 0;
-                        break;
+                        printf("图片进入后台任务\n");
+                        AppTask_BackgroundNow();
+                        dirty = 1;
+                        continue;
                     }
                     if(down_back)
                     {
@@ -708,10 +711,12 @@ int gallery_view_run(int start_index)
                         last_tap_ms = -10000;
                         dirty = 1;
                     }
-                    else if(ddy < -80 && abs(ddy) > abs(ddx))//上滑返回
+                    else if(ddy < -80 && abs(ddy) > abs(ddx))//上滑进入后台任务
                     {
-                        running = 0;
-                        break;
+                        printf("图片进入后台任务\n");
+                        AppTask_BackgroundNow();
+                        dirty = 1;
+                        continue;
                     }
                 }
             }
@@ -786,6 +791,9 @@ int gallery_grid_run(void)
     int page = 0;
     int pages;
     UiTouchEvent ev;
+    int down_x = 0;
+    int down_y = 0;
+    int swipe_up = 0;
 
     gallery_scan();
     touch_fd = open("/dev/input/event0",O_RDONLY | O_NONBLOCK);
@@ -817,17 +825,49 @@ int gallery_grid_run(void)
                 usleep(15000);
                 continue;
             }
+            if(ev.type == UI_TOUCH_DOWN)
+            {
+                down_x = ev.x;
+                down_y = ev.y;
+                continue;
+            }
             if(ev.type != UI_TOUCH_UP)
             {
                 continue;
             }
+            {
+                int dx = ev.x - down_x;
+                int dy = ev.y - down_y;
+                int adx = dx < 0 ? -dx : dx;
+                int ady = dy < 0 ? -dy : dy;
+                if(down_y >= 380 && dy <= -90 && ady > adx)
+                {
+                    swipe_up = 1;
+                }
+            }
             break;
+        }
+
+        if(swipe_up)
+        {
+            swipe_up = 0;
+            printf("图片进入后台任务\n");
+            AppTask_BackgroundNow();
+            gallery_draw_grid(page);
+            UiTouch_Flush(touch_fd);
+            UiTouch_Reset();
+            continue;
         }
 
         int zone = Ui_GalleryGrid_Zone(ev.x,ev.y);
         if(zone == 9)//返回
         {
-            break;
+            printf("图片进入后台任务\n");
+            AppTask_BackgroundNow();
+            gallery_draw_grid(page);
+            UiTouch_Flush(touch_fd);
+            UiTouch_Reset();
+            continue;
         }
         else if(zone == 10)//上一页
         {

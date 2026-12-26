@@ -21,6 +21,7 @@
 #include "../inc/graph.h"
 #include "../inc/hrd.h"
 #include "../inc/sfx.h"
+#include "../inc/process_manager.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1238,7 +1239,7 @@ static void activate_button(int btn)
     else if (btn == BTN_EXIT || btn == BTN_WIN_EXIT)
     {
         sfx_play(SFX_CLICK);
-        g_running = 0;
+        AppTask_BackgroundNow();
     }
 }
 
@@ -1379,6 +1380,14 @@ int hrd_run(void)
         touch.pressed = 0;
         touch.released = 0;
         touch_poll(&touch);
+
+        if(touch.released && touch.press_y >= g.height - 90 &&
+           touch.y <= touch.press_y - 90)
+        {
+            AppTask_BackgroundNow();
+            dirty = 1;
+            continue;
+        }
 
         if (touch.pressed)
         {

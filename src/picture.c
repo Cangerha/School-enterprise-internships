@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <poll.h>
 #include "ui_hit.h"
+#include "ui_touch.h"
 
 #define LCD_WIDTH 800
 #define LCD_HEIGHT 480
@@ -604,6 +605,146 @@ int picture_bmp_shine_wait_touch(char *pathname, int rounds, int shine_color, in
         clicked = 1;
     }
 
+    munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
+    close(lcd_fd);
+    close(touch_fd);
+    return 0;
+}
+
+//等待一次点击或底部上滑手势直到deadline_ms；返回1表示手势完成（*is_up区分），0超时
+static int picture_wait_gesture_until(int touch_fd, long long deadline_ms, UiTouchEvent *ev,
+                                      int *down, int *down_x, int *down_y,
+                                      int *x, int *y, int *is_up)
+{
+    for (;;)
+    {
+        while (UiTouch_Read(touch_fd, ev) == 1)
+        {
+            if (ev->type == UI_TOUCH_DOWN)
+            {
+                *down = 1;
+                *down_x = ev->x;
+                *down_y = ev->y;
+                *is_up = 0;
+            }
+            else if (ev->type == UI_TOUCH_UP && *down == 1)
+            {
+                int dx = ev->x - *down_x;
+                int dy = ev->y - *down_y;
+                int adx = dx < 0 ? -dx : dx;
+                int ady = dy < 0 ? -dy : dy;
+                *down = 0;
+                if (*down_y >= 380 && dy <= -90 && ady > adx)
+                {
+                    *x = *down_x;
+                    *y = *down_y;
+                    *is_up = 1;
+                    return 1;
+                }
+                if (adx < 40 && ady < 40)
+                {
+                    *x = *down_x;
+                    *y = *down_y;
+                    *is_up = 0;
+                    return 1;
+                }
+            }
+        }
+        if (picture_now_ms() >= deadline_ms)
+        {
+            return 0;
+        }
+        usleep(2000);
+    }
+}
+
+//显示页面并播放扫光，同时等待点击或底部上滑（用于主界面/二级菜单进后台任务）
+int picture_bmp_shine_wait_gesture(char *pathname, int rounds, int shine_color, int *x, int *y, int *swipe_up)
+{
+    if (picture_bmp_load(pathname) != 0)
+    {
+        return -1;
+    }
+    picture_shine_update_theme();
+    if (swipe_up != NULL)
+    {
+        *swipe_up = 0;
+    }
+
+    int lcd_fd = open("/dev/fb0", O_RDWR);
+    if (lcd_fd == -1)
+    {
+        printf("打开LCD文件失败了\n");
+        return -1;
+    }
+    int *addr = (int *)mmap(NULL, LCD_WIDTH * LCD_HEIGHT * 4, PROT_READ | PROT_WRITE, MAP_SHARED, lcd_fd, 0);
+    if (addr == MAP_FAILED)
+    {
+        printf("内存映射失败了\n");
+        close(lcd_fd);
+        return -1;
+    }
+
+    int touch_fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    if (touch_fd == -1)
+    {
+        printf("打开触摸屏文件失败了\n");
+        munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
+        close(lcd_fd);
+        return -1;
+    }
+    UiTouch_Flush(touch_fd);
+
+    if (rounds < 1)
+    {
+        rounds = 1;
+    }
+    int slant_max = (LCD_HEIGHT / 2) / SHINE_SLANT;
+    int sweep_start = -SHINE_BAND_HALF_WIDTH - slant_max;
+    int sweep_end = LCD_WIDTH + SHINE_BAND_HALF_WIDTH + slant_max;
+
+    int down = 0, down_x = 0, down_y = 0;
+    int got = 0, is_up = 0;
+    UiTouchEvent ev;
+
+    for (int round = 0; round < rounds && got == 0; round++)
+    {
+        long long start_ms = picture_now_ms();
+        for (int frame = 0; frame < SHINE_FRAME_COUNT && got == 0; frame++)
+        {
+            int sweep_x = sweep_start + (sweep_end - sweep_start) * frame / (SHINE_FRAME_COUNT - 1);
+            picture_shine_render(addr, sweep_x, shine_color);
+            long long deadline_ms = start_ms + (long long)SHINE_DURATION_MS * (frame + 1) / SHINE_FRAME_COUNT;
+            if (picture_wait_gesture_until(touch_fd, deadline_ms, &ev, &down, &down_x, &down_y, x, y, &is_up) == 1)
+            {
+                got = 1;
+            }
+        }
+    }
+
+    memcpy(addr, bmp_argb2, LCD_WIDTH * LCD_HEIGHT * sizeof(int));
+    if (got == 0)
+    {
+        if (picture_wait_gesture_until(touch_fd, picture_now_ms() + SHINE_HOLD_MS, &ev,
+                                       &down, &down_x, &down_y, x, y, &is_up) == 1)
+        {
+            got = 1;
+        }
+    }
+    while (got == 0)
+    {
+        if (picture_wait_gesture_until(touch_fd, picture_now_ms() + 50, &ev,
+                                       &down, &down_x, &down_y, x, y, &is_up) == 1)
+        {
+            got = 1;
+        }
+    }
+
+    if (swipe_up != NULL)
+    {
+        *swipe_up = is_up;
+    }
+    UiTouch_Flush(touch_fd);
     munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
     close(lcd_fd);
     close(touch_fd);
