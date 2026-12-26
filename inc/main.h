@@ -55,6 +55,8 @@ int picture_bmp_show(char *pathname);
 int picture_bmp_shine(char *pathname, int rounds);
 // 扫光重载：可自定义光带颜色（0xRRGGBB，传0沿用像素自身颜色）
 int picture_bmp_shine_color(char *pathname, int rounds, int shine_color);
+// 显示页面并播放扫光，同时等待一次点击：扫光期间触摸立即响应，点击后立即停止扫光
+int picture_bmp_shine_wait_touch(char *pathname, int rounds, int shine_color, int *x, int *y);
 
 // 主界面与菜单页面进入时的扫光效果
 #define PAGE_SHINE_COLOR 0xFFD700

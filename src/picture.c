@@ -1,11 +1,22 @@
 #include "main.h"
 #include <string.h>
+#include <time.h>
+#include <errno.h>
+#include <poll.h>
 #include "ui_hit.h"
 
 #define LCD_WIDTH 800
 #define LCD_HEIGHT 480
 #define PICTURE_COUNT 3 // 相册图片数量：1.bmp ~ 3.bmp
 #define GRID_TOP 60     // 九宫格顶部标题栏高度
+
+// 扫光效果参数
+#define SHINE_BAND_HALF_WIDTH 70    // 光带半宽（像素）
+#define SHINE_BASE_BRIGHTNESS 110   // 文字基础亮度（0~255）
+#define SHINE_SLANT 4               // 光带倾斜程度（每SHINE_SLANT行水平偏移1像素）
+#define SHINE_FRAME_COUNT 60        // 一次扫光的帧数
+#define SHINE_DURATION_MS 1000      // 一次扫光的时长
+#define SHINE_HOLD_MS 200           // 扫光结束后正常显示的时长
 
 // 屏幕方向（已经过上下翻转）的ARGB像素缓存
 static int bmp_argb2[LCD_WIDTH * LCD_HEIGHT];
@@ -224,6 +235,202 @@ int picture_bmp_shine_color(char *pathname, int rounds, int shine_color)
 int picture_bmp_shine(char *pathname, int rounds)
 {
     return picture_bmp_shine_color(pathname, rounds, 0);
+}
+
+//等待触摸事件直到deadline_ms（单调时钟毫秒），期间完成一次点击返回1，超时返回0，出错返回-1
+static int picture_wait_touch_until(int touch_fd, long long deadline_ms, int *x, int *y)
+{
+    for (;;)
+    {
+        long long remain_ms = deadline_ms - picture_now_ms();
+        if (remain_ms < 0)
+        {
+            remain_ms = 0;
+        }
+
+        struct pollfd pfd;
+        pfd.fd = touch_fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int ret = poll(&pfd, 1, (int)remain_ms);
+        if (ret < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            return -1;
+        }
+        if (ret == 0)
+        {
+            return 0;
+        }
+        if (pfd.revents & POLLIN)
+        {
+            if (Touch_Poll(touch_fd, x, y) == 1)
+            {
+                return 1;
+            }
+        }
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))
+        {
+            return -1;
+        }
+
+        if (picture_now_ms() >= deadline_ms)
+        {
+            return 0;
+        }
+    }
+}
+
+//阻塞等待一次完整点击，成功返回1，出错返回-1
+static int picture_wait_touch_block(int touch_fd, int *x, int *y)
+{
+    for (;;)
+    {
+        struct pollfd pfd;
+        pfd.fd = touch_fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int ret = poll(&pfd, 1, -1);
+        if (ret < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            return -1;
+        }
+        if (pfd.revents & POLLIN)
+        {
+            if (Touch_Poll(touch_fd, x, y) == 1)
+            {
+                return 1;
+            }
+        }
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))
+        {
+            return -1;
+        }
+    }
+}
+
+//显示页面并播放扫光，同时等待一次点击：扫光期间触摸立即响应，
+//点击后立刻结束扫光并返回坐标；成功返回0
+int picture_bmp_shine_wait_touch(char *pathname, int rounds, int shine_color, int *x, int *y)
+{
+    // 1.读取图片数据
+    if (picture_bmp_load(pathname) != 0)
+    {
+        return -1;
+    }
+
+    // 2.打开LCD文件
+    int lcd_fd = open("/dev/fb0", O_RDWR);
+    if (lcd_fd == -1)
+    {
+        printf("打开LCD文件失败了\n");
+        return -1;
+    }
+
+    // 3.内存映射
+    int *addr = (int *)mmap(NULL, LCD_WIDTH * LCD_HEIGHT * 4, PROT_READ | PROT_WRITE, MAP_SHARED, lcd_fd, 0);
+    if (addr == MAP_FAILED)
+    {
+        printf("内存映射失败了\n");
+        close(lcd_fd);
+        return -1;
+    }
+
+    // 4.打开触摸屏并清掉进入本页面前的残留事件
+    int touch_fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    if (touch_fd == -1)
+    {
+        printf("打开触摸屏文件失败了\n");
+        munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
+        close(lcd_fd);
+        return -1;
+    }
+    struct input_event touch_event;
+    while (read(touch_fd, &touch_event, sizeof(touch_event)) == sizeof(touch_event))
+    {
+    }
+    Touch_Reset_Poll();
+
+    if (rounds < 1)
+    {
+        rounds = 1;
+    }
+
+    int slant_max = (LCD_HEIGHT / 2) / SHINE_SLANT;
+    int sweep_start = -SHINE_BAND_HALF_WIDTH - slant_max;
+    int sweep_end = LCD_WIDTH + SHINE_BAND_HALF_WIDTH + slant_max;
+
+    int clicked = 0;
+
+    // 5.边扫光边轮询触摸：一帧渲染完后等待下一帧时间点，期间触摸可立即打断扫光
+    for (int round = 0; round < rounds && clicked == 0; round++)
+    {
+        long long start_ms = picture_now_ms();
+
+        for (int frame = 0; frame < SHINE_FRAME_COUNT && clicked == 0; frame++)
+        {
+            int sweep_x = sweep_start + (sweep_end - sweep_start) * frame / (SHINE_FRAME_COUNT - 1);
+            picture_shine_render(addr, sweep_x, shine_color);
+
+            long long deadline_ms = start_ms + (long long)SHINE_DURATION_MS * (frame + 1) / SHINE_FRAME_COUNT;
+            int ret = picture_wait_touch_until(touch_fd, deadline_ms, x, y);
+            if (ret == 1)
+            {
+                clicked = 1;
+            }
+            else if (ret < 0)
+            {
+                munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
+                close(lcd_fd);
+                close(touch_fd);
+                return -1;
+            }
+        }
+    }
+
+    // 6.扫光结束或点击提前结束，恢复正常亮度显示；保持期间同样响应触摸
+    memcpy(addr, bmp_argb2, LCD_WIDTH * LCD_HEIGHT * sizeof(int));
+    if (clicked == 0)
+    {
+        int ret = picture_wait_touch_until(touch_fd, picture_now_ms() + SHINE_HOLD_MS, x, y);
+        if (ret == 1)
+        {
+            clicked = 1;
+        }
+        else if (ret < 0)
+        {
+            munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
+            close(lcd_fd);
+            close(touch_fd);
+            return -1;
+        }
+    }
+
+    // 7.扫光结束后继续等待点击
+    while (clicked == 0)
+    {
+        int ret = picture_wait_touch_block(touch_fd, x, y);
+        if (ret < 0)
+        {
+            munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
+            close(lcd_fd);
+            close(touch_fd);
+            return -1;
+        }
+        clicked = 1;
+    }
+
+    munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
+    close(lcd_fd);
+    close(touch_fd);
+    return 0;
 }
 
 // 在帧缓冲上填充一个矩形区域（用于进度条、列表高亮框等，color 为 0xRRGGBB）
