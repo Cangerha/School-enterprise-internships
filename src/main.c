@@ -95,8 +95,9 @@ int main()
     }
     printf("密码正确，登录成功\n");
 
-    //1.主界面：左半屏“实用工具”，右半屏“游戏”
-    //2.触摸屏：点击入口进入对应二级菜单，菜单返回后重新显示主界面
+    //1.主界面：左侧为 Logo，右侧为“实用工具”/“游戏”两个按钮
+    //2.触摸屏：点击右侧按钮进入对应二级菜单，菜单返回后重新显示主界面；
+    //  点击 Logo 或空白区域只保持当前界面继续等待点击，不重播扫光
     while(1)
     {
         if(picture_bmp_shine_wait_touch("/root/project/main.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
@@ -105,16 +106,31 @@ int main()
             return -1;
         }
 
-        int zone = Ui_Main_Zone(x,y);
-        if(zone == 0)//左半屏：实用工具
+        while(1)
         {
-            printf("进入实用工具\n");
-            tools_menu_run();
-        }
-        else if(zone == 1)//右半屏：游戏
-        {
-            printf("进入游戏\n");
-            game_menu_run();
+            int zone = Ui_Main_Zone(x,y);
+            if(zone == 0)//右侧上方：实用工具
+            {
+                printf("进入实用工具\n");
+                tools_menu_run();
+                break;
+            }
+            if(zone == 1)//右侧下方：游戏
+            {
+                printf("进入游戏\n");
+                game_menu_run();
+                break;
+            }
+            //点击非按钮区域：保持主界面显示，直接等待下一次点击
+            if(picture_bmp_show("/root/project/main.bmp") != 0)
+            {
+                printf("主界面显示失败了\n");
+                return -1;
+            }
+            if(Get_Touch_Data(&x,&y) != 0)
+            {
+                return -1;
+            }
         }
     }
 

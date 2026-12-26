@@ -23,11 +23,22 @@
 // 浅色主题下黑色文字判定：低亮度且低饱和度（排除彩色图标与浅色背景）
 #define SHINE_TEXT_MAX_LUMA 90
 #define SHINE_TEXT_MAX_SAT 45
+// 深色连通块面积上限：超过视为黑色图标/图形块，不参与扫光（文字单字约 700 像素）
+#define SHINE_TEXT_MAX_COMPONENT 1200
+// 最多记录的大块外接矩形数量（黑色图标、Logo 色块等）
+#define SHINE_MAX_BIG_RECTS 32
 
 // 屏幕方向（已经过上下翻转）的ARGB像素缓存
 static int bmp_argb2[LCD_WIDTH * LCD_HEIGHT];
 // 当前页面是否为浅色主题（浅底黑字）：浅色主题下扫光只作用于黑色文字
 static int picture_shine_light_theme = 0;
+// 浅色主题下参与扫光的黑色文字像素掩码（0不扫，1扫）
+static unsigned char picture_shine_text_mask[LCD_WIDTH * LCD_HEIGHT];
+// 连通域标记用的队列（保存像素下标）
+static int picture_shine_queue[LCD_WIDTH * LCD_HEIGHT];
+// 大块深色图形（黑色图标/Logo 色块）的外接矩形：x0,y0,x1,y1
+static int picture_shine_big_rects[SHINE_MAX_BIG_RECTS][4];
+static int picture_shine_big_count = 0;
 
 // 读取BMP文件并转换成屏幕方向的ARGB像素
 static int picture_bmp_load(char *pathname)
@@ -143,23 +154,6 @@ static int picture_pixel_luma(int color)
     return (r * 77 + g * 150 + b * 29) >> 8;
 }
 
-// 按采样平均亮度判断当前页面是否为浅色主题（浅底黑字）
-static void picture_shine_update_theme(void)
-{
-    long long sum = 0;
-    int count = 0;
-
-    for (int y = 0; y < LCD_HEIGHT; y += SHINE_THEME_SAMPLE_STEP)
-    {
-        for (int x = 0; x < LCD_WIDTH; x += SHINE_THEME_SAMPLE_STEP)
-        {
-            sum += picture_pixel_luma(bmp_argb2[y * LCD_WIDTH + x]);
-            count++;
-        }
-    }
-    picture_shine_light_theme = (count > 0 && sum / count > SHINE_LIGHT_THEME_LUMA);
-}
-
 // 浅色主题下的黑色文字判定：亮度低且接近中性灰
 static int picture_shine_is_text(int color)
 {
@@ -180,6 +174,114 @@ static int picture_shine_is_text(int color)
            picture_pixel_luma(color) <= SHINE_TEXT_MAX_LUMA;
 }
 
+// 按采样平均亮度判断是否为浅色页面，并生成黑色文字扫光掩码：
+// 低亮度、低饱和度的像素为候选，再剔除面积过大的深色连通块（黑色图标、Logo 色块等）
+static void picture_shine_update_theme(void)
+{
+    long long sum = 0;
+    int count = 0;
+    const int total = LCD_WIDTH * LCD_HEIGHT;
+    static const int dx[4] = {1, -1, 0, 0};
+    static const int dy[4] = {0, 0, 1, -1};
+
+    for (int y = 0; y < LCD_HEIGHT; y += SHINE_THEME_SAMPLE_STEP)
+    {
+        for (int x = 0; x < LCD_WIDTH; x += SHINE_THEME_SAMPLE_STEP)
+        {
+            sum += picture_pixel_luma(bmp_argb2[y * LCD_WIDTH + x]);
+            count++;
+        }
+    }
+    picture_shine_light_theme = (count > 0 && sum / count > SHINE_LIGHT_THEME_LUMA);
+    if (!picture_shine_light_theme)
+    {
+        return;
+    }
+
+    for (int i = 0; i < total; i++)
+    {
+        picture_shine_text_mask[i] = picture_shine_is_text(bmp_argb2[i]) ? 1 : 0;
+    }
+
+    picture_shine_big_count = 0;
+    for (int i = 0; i < total; i++)
+    {
+        if (picture_shine_text_mask[i] != 1)
+        {
+            continue;
+        }
+        int head = 0;
+        int tail = 0;
+        int minx = LCD_WIDTH;
+        int miny = LCD_HEIGHT;
+        int maxx = 0;
+        int maxy = 0;
+        picture_shine_queue[tail++] = i;
+        picture_shine_text_mask[i] = 2; // 2 表示本次 BFS 已访问
+        while (head < tail)
+        {
+            int idx = picture_shine_queue[head++];
+            int px = idx % LCD_WIDTH;
+            int py = idx / LCD_WIDTH;
+            if (px < minx) minx = px;
+            if (px > maxx) maxx = px;
+            if (py < miny) miny = py;
+            if (py > maxy) maxy = py;
+            for (int k = 0; k < 4; k++)
+            {
+                int nx = px + dx[k];
+                int ny = py + dy[k];
+                if (nx < 0 || nx >= LCD_WIDTH || ny < 0 || ny >= LCD_HEIGHT)
+                {
+                    continue;
+                }
+                int nidx = ny * LCD_WIDTH + nx;
+                if (picture_shine_text_mask[nidx] == 1)
+                {
+                    picture_shine_text_mask[nidx] = 2;
+                    picture_shine_queue[tail++] = nidx;
+                }
+            }
+        }
+        if (tail > SHINE_TEXT_MAX_COMPONENT)
+        {
+            // 面积过大的是黑色图标/图形块：清零并记录外接矩形
+            for (int q = 0; q < tail; q++)
+            {
+                picture_shine_text_mask[picture_shine_queue[q]] = 0;
+            }
+            if (picture_shine_big_count < SHINE_MAX_BIG_RECTS)
+            {
+                picture_shine_big_rects[picture_shine_big_count][0] = minx;
+                picture_shine_big_rects[picture_shine_big_count][1] = miny;
+                picture_shine_big_rects[picture_shine_big_count][2] = maxx;
+                picture_shine_big_rects[picture_shine_big_count][3] = maxy;
+                picture_shine_big_count++;
+            }
+        }
+        else
+        {
+            // 面积较小的是黑色文字
+            for (int q = 0; q < tail; q++)
+            {
+                picture_shine_text_mask[picture_shine_queue[q]] = 1;
+            }
+        }
+    }
+
+    // 清除大块外接矩形内残留的封闭小深色块（如黑色图标内部被白色线条围出的区域）
+    for (int r = 0; r < picture_shine_big_count; r++)
+    {
+        for (int y = picture_shine_big_rects[r][1]; y <= picture_shine_big_rects[r][3]; y++)
+        {
+            for (int x = picture_shine_big_rects[r][0]; x <= picture_shine_big_rects[r][2]; x++)
+            {
+                picture_shine_text_mask[y * LCD_WIDTH + x] = 0;
+            }
+        }
+    }
+}
+
 // 根据光带位置渲染一帧扫光画面，shine_color为光带颜色（0xRRGGBB，传0表示沿用像素自身颜色）
 static void picture_shine_render(int *addr, int sweep_x, int shine_color)
 {
@@ -193,8 +295,8 @@ static void picture_shine_render(int *addr, int sweep_x, int shine_color)
             int color = bmp_argb2[y * LCD_WIDTH + x];
             if (picture_shine_light_theme)
             {
-                // 浅色主题：背景与彩色图形保持原样，只让黑色文字参与扫光
-                if (!picture_shine_is_text(color))
+                // 浅色主题：背景、彩色图标与黑色图标块保持原样，只让黑色文字参与扫光
+                if (picture_shine_text_mask[y * LCD_WIDTH + x] == 0)
                 {
                     addr[y * LCD_WIDTH + x] = color;
                     continue;

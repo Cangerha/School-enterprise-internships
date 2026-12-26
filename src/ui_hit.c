@@ -13,18 +13,25 @@ static int ui_point_valid(int x,int y)
     return 1;
 }
 
-//主界面：左半屏实用工具，右半屏游戏
+//主界面：左侧为 Logo 装饰区，右侧上下两个按钮（上：实用工具，下：游戏）
 int Ui_Main_Zone(int x,int y)
 {
     if(ui_point_valid(x,y) == 0)
     {
         return -1;
     }
-    if(x < 400)
+    if(x >= 444 && x <= 792)
     {
-        return 0;
+        if(y >= 92 && y <= 216)
+        {
+            return 0;
+        }
+        if(y >= 220 && y <= 344)
+        {
+            return 1;
+        }
     }
-    return 1;
+    return -1;
 }
 
 //2x2 宫格菜单：按列和行分成四个区域
