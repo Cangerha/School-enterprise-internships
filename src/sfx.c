@@ -1,60 +1,73 @@
+/* 游戏音效：复用音乐模块的 mplayer -slave/FIFO 方案播放 assets/sfx 目录下的 wav。
+ *
+ * 和 music.c 的区别只在“文件生命周期”：
+ *   - music.c 每换一首歌都 MPlayer_Launch 一次（一首歌要放几分钟，启动开销无所谓）；
+ *   - 音效要几十一百毫秒就切一个，所以常驻 1 个带 -idle 的 mplayer，
+ *     换音效用 slave 指令 loadfile，不再反复 fork 播放器。
+ * 其余沿用 music.c 的做法：独立的 MPlayerCtl（自己的 FIFO/日志/pid 文件）、
+ * volume 指令调音量、MPlayer_Alive 存活检测、失败重启用 MPlayer_Launch。 */
+
 #define _POSIX_C_SOURCE 200809L
 
 #include "../inc/sfx.h"
+#include "../inc/mplayer_ctl.h"
 
 #include <errno.h>
 #include <fcntl.h>
-#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-#define SFX_SAMPLE_RATE 22050
-#define MIX_BLOCK_SAMPLES 220
-#define MAX_VOICES 16
-#define MAX_WAV_BYTES (4U * 1024U * 1024U)
-#define SFX_STOP_COMMAND 255
+#define SFX_FIFO "/fifo_sfx"
+#define SFX_LOG  "/tmp/sfx_mplayer.log"
+#define SFX_PID  "/tmp/sfx.pid"
+
+#define SFX_DEBOUNCE_MS 40   /* 同一音效最小触发间隔（毫秒），避免一帧内重复叠响 */
+#define SFX_PROTECT_MS  350  /* 高优先级音效至少保护这么久不被低优先级打断 */
+#define SFX_FALLBACK_MS 200  /* 读不到 WAV 时长时的兜底值（毫秒） */
 
 typedef struct
 {
     const char *filename;
-    int16_t *samples;
-    size_t sample_count;
+    int priority;   /* 数值越大越重要：低优先级音效不打断正在响的高优先级音效 */
 } sound_t;
 
-typedef struct
-{
-    const sound_t *sound;
-    size_t position;
-} voice_t;
-
-static sound_t sounds[SFX_COUNT] = {
-    [SFX_SHOOT] = { "shoot.wav", NULL, 0 },
-    [SFX_ENEMY_SHOOT] = { "enemy_shoot.wav", NULL, 0 },
-    [SFX_HIT] = { "hit.wav", NULL, 0 },
-    [SFX_EXPLODE] = { "explode.wav", NULL, 0 },
-    [SFX_EXPLODE_BIG] = { "explode_big.wav", NULL, 0 },
-    [SFX_PLAYER_HIT] = { "player_hit.wav", NULL, 0 },
-    [SFX_PICKUP] = { "pickup.wav", NULL, 0 },
-    [SFX_SKILL] = { "skill.wav", NULL, 0 },
-    [SFX_GAME_OVER] = { "game_over.wav", NULL, 0 },
-    [SFX_CLICK] = { "click.wav", NULL, 0 },
-    [SFX_SELECT] = { "select.wav", NULL, 0 },
-    [SFX_MOVE] = { "move.wav", NULL, 0 },
-    [SFX_BLOCKED] = { "blocked.wav", NULL, 0 },
-    [SFX_UNDO] = { "undo.wav", NULL, 0 },
-    [SFX_WIN] = { "win.wav", NULL, 0 },
+static const sound_t SOUNDS[SFX_COUNT] = {
+    [SFX_SHOOT]       = { "shoot.wav",       1 },
+    [SFX_ENEMY_SHOOT] = { "enemy_shoot.wav", 1 },
+    [SFX_HIT]         = { "hit.wav",         2 },
+    [SFX_EXPLODE]     = { "explode.wav",     2 },
+    [SFX_EXPLODE_BIG] = { "explode_big.wav", 3 },
+    [SFX_PLAYER_HIT]  = { "player_hit.wav",  3 },
+    [SFX_PICKUP]      = { "pickup.wav",      3 },
+    [SFX_SKILL]       = { "skill.wav",       3 },
+    [SFX_GAME_OVER]   = { "game_over.wav",   4 },
+    [SFX_CLICK]       = { "click.wav",       2 },
+    [SFX_SELECT]      = { "select.wav",      2 },
+    [SFX_MOVE]        = { "move.wav",        1 },
+    [SFX_BLOCKED]     = { "blocked.wav",     2 },
+    [SFX_UNDO]        = { "undo.wav",        2 },
+    [SFX_WIN]         = { "win.wav",         4 },
 };
 
-static int event_fd = -1;
-static pid_t mixer_pid = -1;
-static int sound_errors_reported;
+static MPlayerCtl sfx_ctl;
+static int sfx_ready;      /* MPlayer_Init 已成功 */
+static int sfx_launched;   /* 启动过 mplayer（进程可能已退出，用 alive 判断） */
+static char sfx_path[SFX_COUNT][320];
+static int sfx_priority[SFX_COUNT];
+static int sfx_duration_ms[SFX_COUNT];
+static long long sfx_last_ms[SFX_COUNT];
+static long long sfx_busy_until_ms;
+static int sfx_busy_priority;
+
+static long long sfx_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static uint16_t read_le16(const unsigned char *data)
 {
@@ -69,45 +82,43 @@ static uint32_t read_le32(const unsigned char *data)
            ((uint32_t)data[3] << 24);
 }
 
-static int load_wav(sound_t *sound, const char *path)
+/* 只读 WAV 头，按 data 块大小算时长（毫秒），不把 PCM 读进内存 */
+static int wav_duration_ms(const char *path)
 {
     unsigned char header[12];
     unsigned char chunk[8];
     unsigned char format[16];
+    int channels = 1;
+    int rate = 22050;
+    int bits = 16;
+    long data_size = -1;
     FILE *file = fopen(path, "rb");
+
     if (file == NULL)
     {
-        return -1;
+        return 0;
     }
-
     if (fread(header, 1, sizeof(header), file) != sizeof(header) ||
         memcmp(header, "RIFF", 4) != 0 ||
         memcmp(header + 8, "WAVE", 4) != 0)
     {
-        fprintf(stderr, "音效文件格式错误：%s\n", path);
         fclose(file);
-        return -1;
+        return 0;
     }
 
     uint32_t remaining = read_le32(header + 4);
     if (remaining < 4)
     {
         fclose(file);
-        return -1;
+        return 0;
     }
     remaining -= 4;
 
-    int valid_format = 0;
-    long data_offset = -1;
-    uint32_t data_size = 0;
-    while (remaining >= sizeof(chunk))
+    while (remaining >= sizeof(chunk) &&
+           fread(chunk, 1, sizeof(chunk), file) == sizeof(chunk))
     {
-        if (fread(chunk, 1, sizeof(chunk), file) != sizeof(chunk))
-        {
-            break;
-        }
-        remaining -= sizeof(chunk);
         uint32_t chunk_size = read_le32(chunk + 4);
+        remaining -= sizeof(chunk);
         if (chunk_size > remaining)
         {
             break;
@@ -120,24 +131,19 @@ static int load_wav(sound_t *sound, const char *path)
             {
                 break;
             }
-            valid_format =
-                read_le16(format) == 1 &&
-                read_le16(format + 2) == 1 &&
-                read_le32(format + 4) == SFX_SAMPLE_RATE &&
-                read_le16(format + 14) == 16;
-            if (fseek(file, (long)(chunk_size - sizeof(format)), SEEK_CUR) != 0)
+            channels = (int)read_le16(format + 2);
+            rate = (int)read_le32(format + 4);
+            bits = (int)read_le16(format + 14);
+            long rest = (long)chunk_size - (long)sizeof(format);
+            if (rest > 0 && fseek(file, rest, SEEK_CUR) != 0)
             {
                 break;
             }
         }
         else if (memcmp(chunk, "data", 4) == 0)
         {
-            data_offset = ftell(file);
-            data_size = chunk_size;
-            if (fseek(file, (long)chunk_size, SEEK_CUR) != 0)
-            {
-                break;
-            }
+            data_size = (long)chunk_size;
+            break;
         }
         else if (fseek(file, (long)chunk_size, SEEK_CUR) != 0)
         {
@@ -154,201 +160,55 @@ static int load_wav(sound_t *sound, const char *path)
             remaining--;
         }
     }
-
-    if (!valid_format || data_offset < 0 || data_size < 2 ||
-        data_size > MAX_WAV_BYTES || (data_size & 1U) != 0)
-    {
-        fprintf(stderr, "音效 WAV 必须是 22050Hz/16-bit/单声道 PCM：%s\n", path);
-        fclose(file);
-        return -1;
-    }
-
-    unsigned char *raw = malloc(data_size);
-    if (raw == NULL)
-    {
-        perror("malloc sound effect");
-        fclose(file);
-        return -1;
-    }
-    if (fseek(file, data_offset, SEEK_SET) != 0 ||
-        fread(raw, 1, data_size, file) != data_size)
-    {
-        fprintf(stderr, "读取音效 WAV 失败：%s\n", path);
-        free(raw);
-        fclose(file);
-        return -1;
-    }
     fclose(file);
 
-    sound->samples = malloc(data_size);
-    if (sound->samples == NULL)
+    if (data_size <= 0 || channels <= 0 || rate <= 0 || bits <= 0)
     {
-        perror("malloc sound samples");
-        free(raw);
+        return 0;
+    }
+    return (int)((long long)data_size * 1000 /
+                 ((long long)rate * channels * (bits / 8)));
+}
+
+/* 丢掉 FIFO 里残留的旧指令（上次播放器被杀时没读完的 loadfile） */
+static void sfx_drain_fifo(void)
+{
+    char buf[128];
+
+    if (sfx_ctl.fifo_fd < 0)
+    {
+        return;
+    }
+    while (read(sfx_ctl.fifo_fd, buf, sizeof(buf)) > 0)
+    {
+    }
+}
+
+/* 启动（或重启）播放器，和 Music_StartTrack 一样走 MPlayer_Launch；
+ * id < 0 时不带文件（-idle 常驻预热），带文件时首声直接播该音效。 */
+static int sfx_launch(int id)
+{
+    char args[400];
+
+    if (id >= 0 && id < SFX_COUNT && sfx_path[id][0] != '\0')
+    {
+        snprintf(args, sizeof(args),
+                 "-idle -noconsolecontrols -nolirc \"%s\"", sfx_path[id]);
+    }
+    else
+    {
+        snprintf(args, sizeof(args), "-idle -noconsolecontrols -nolirc");
+    }
+
+    sfx_drain_fifo();
+    if (MPlayer_Launch(&sfx_ctl, args) != 0)
+    {
+        sfx_ctl.pid = 0;
         return -1;
     }
-    sound->sample_count = data_size / 2;
-    for (size_t i = 0; i < sound->sample_count; i++)
-    {
-        sound->samples[i] = (int16_t)read_le16(raw + i * 2);
-    }
-    free(raw);
+    /* 同 Music_ApplyVolume：拉满音量，避免被之前的音量设置压得听不见 */
+    MPlayer_Send(&sfx_ctl, "volume 100 1\n");
     return 0;
-}
-
-static void start_voice(voice_t voices[MAX_VOICES], const sound_t *sound)
-{
-    int slot = -1;
-    for (int i = 0; i < MAX_VOICES; i++)
-    {
-        if (voices[i].sound == sound)
-        {
-            slot = i;
-            break;
-        }
-        if (slot < 0 && voices[i].sound == NULL)
-        {
-            slot = i;
-        }
-    }
-    if (slot < 0)
-    {
-        slot = 0;
-    }
-    voices[slot].sound = sound;
-    voices[slot].position = 0;
-}
-
-static void mixer_process(int socket_fd, const sound_t *loaded_sounds)
-{
-    signal(SIGINT, SIG_DFL);
-    signal(SIGTERM, SIG_DFL);
-
-    int audio_pipe[2];
-    if (pipe(audio_pipe) != 0)
-    {
-        perror("sfx pipe");
-        _exit(1);
-    }
-
-    pid_t player_pid = fork();
-    if (player_pid < 0)
-    {
-        perror("sfx fork aplay");
-        close(audio_pipe[0]);
-        close(audio_pipe[1]);
-        _exit(1);
-    }
-    if (player_pid == 0)
-    {
-        close(audio_pipe[1]);
-        close(socket_fd);
-        if (dup2(audio_pipe[0], STDIN_FILENO) < 0)
-        {
-            perror("sfx dup2");
-            _exit(127);
-        }
-        close(audio_pipe[0]);
-        execlp("aplay", "aplay", "-q", "-t", "raw", "-f", "S16_LE",
-               "-c", "1", "-r", "22050", "-", (char *)NULL);
-        perror("sfx exec aplay");
-        _exit(127);
-    }
-
-    close(audio_pipe[0]);
-    signal(SIGPIPE, SIG_IGN);
-    voice_t voices[MAX_VOICES] = {{ NULL, 0 }};
-    int16_t output[MIX_BLOCK_SAMPLES];
-    int32_t mixed[MIX_BLOCK_SAMPLES];
-    int stopping = 0;
-
-    while (!stopping)
-    {
-        unsigned char command;
-        ssize_t received;
-        while ((received = recv(socket_fd, &command, sizeof(command), MSG_DONTWAIT)) > 0)
-        {
-            if (command == SFX_STOP_COMMAND)
-            {
-                stopping = 1;
-                break;
-            }
-            if (command < SFX_COUNT && loaded_sounds[command].samples != NULL)
-            {
-                start_voice(voices, &loaded_sounds[command]);
-            }
-        }
-        if (stopping)
-        {
-            break;
-        }
-
-        memset(mixed, 0, sizeof(mixed));
-        for (int v = 0; v < MAX_VOICES; v++)
-        {
-            voice_t *voice = &voices[v];
-            if (voice->sound == NULL)
-            {
-                continue;
-            }
-            for (int i = 0; i < MIX_BLOCK_SAMPLES; i++)
-            {
-                if (voice->position >= voice->sound->sample_count)
-                {
-                    voice->sound = NULL;
-                    break;
-                }
-                mixed[i] += (int32_t)voice->sound->samples[voice->position++] * 3 / 4;
-            }
-            if (voice->sound != NULL &&
-                voice->position >= voice->sound->sample_count)
-            {
-                voice->sound = NULL;
-            }
-        }
-        for (int i = 0; i < MIX_BLOCK_SAMPLES; i++)
-        {
-            if (mixed[i] > INT16_MAX)
-            {
-                mixed[i] = INT16_MAX;
-            }
-            else if (mixed[i] < INT16_MIN)
-            {
-                mixed[i] = INT16_MIN;
-            }
-            output[i] = (int16_t)mixed[i];
-        }
-
-        const unsigned char *bytes = (const unsigned char *)output;
-        size_t bytes_left = sizeof(output);
-        while (bytes_left > 0)
-        {
-            ssize_t written = write(audio_pipe[1], bytes, bytes_left);
-            if (written < 0 && errno == EINTR)
-            {
-                continue;
-            }
-            if (written <= 0)
-            {
-                if (errno != EPIPE)
-                {
-                    perror("sfx write audio");
-                }
-                stopping = 1;
-                break;
-            }
-            bytes += written;
-            bytes_left -= (size_t)written;
-        }
-    }
-
-    close(audio_pipe[1]);
-    int status;
-    while (waitpid(player_pid, &status, 0) < 0 && errno == EINTR)
-    {
-    }
-    close(socket_fd);
-    _exit(0);
 }
 
 int sfx_init(void)
@@ -358,20 +218,19 @@ int sfx_init(void)
         "assets/sfx",
         "/root/project/assets/sfx",
     };
-    char path[512];
+    char probe[512];
     const char *directory = NULL;
 
-    if (event_fd >= 0)
+    if (sfx_ready)
     {
         return 0;
     }
-    sound_errors_reported = 0;
 
     for (size_t i = 0; i < sizeof(directories) / sizeof(directories[0]); i++)
     {
-        if (snprintf(path, sizeof(path), "%s/%s",
-                     directories[i], sounds[SFX_SHOOT].filename) < (int)sizeof(path) &&
-            access(path, R_OK) == 0)
+        if (snprintf(probe, sizeof(probe), "%s/%s",
+                     directories[i], SOUNDS[SFX_SHOOT].filename) < (int)sizeof(probe) &&
+            access(probe, R_OK) == 0)
         {
             directory = directories[i];
             break;
@@ -383,134 +242,110 @@ int sfx_init(void)
         return -1;
     }
 
-    int loaded_count = 0;
     for (int i = 0; i < SFX_COUNT; i++)
     {
-        if (snprintf(path, sizeof(path), "%s/%s",
-                     directory, sounds[i].filename) >= (int)sizeof(path))
+        if (snprintf(sfx_path[i], sizeof(sfx_path[i]), "%s/%s",
+                     directory, SOUNDS[i].filename) >= (int)sizeof(sfx_path[i]))
         {
-            fprintf(stderr, "音效路径过长：%s\n", sounds[i].filename);
+            sfx_path[i][0] = '\0';
+            sfx_duration_ms[i] = SFX_FALLBACK_MS;
+            sfx_priority[i] = SOUNDS[i].priority;
+            sfx_last_ms[i] = 0;
             continue;
         }
-        if (load_wav(&sounds[i], path) == 0)
+        sfx_priority[i] = SOUNDS[i].priority;
+        sfx_duration_ms[i] = wav_duration_ms(sfx_path[i]);
+        if (sfx_duration_ms[i] <= 0)
         {
-            loaded_count++;
+            sfx_duration_ms[i] = SFX_FALLBACK_MS;
         }
-        else
-        {
-            fprintf(stderr, "未加载音效：%s\n", path);
-        }
+        sfx_last_ms[i] = 0;
     }
-    if (loaded_count == 0)
+
+    if (MPlayer_Init(&sfx_ctl, SFX_FIFO, SFX_LOG, SFX_PID) != 0)
     {
-        fprintf(stderr, "没有可播放的 WAV 音效\n");
+        fprintf(stderr, "音效：初始化 mplayer 控制管道失败\n");
         return -1;
     }
 
-    int sockets[2];
-    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets) != 0)
+    /* FIFO 设非阻塞：drain 不会卡住；指令只有几十字节，写入也不会阻塞 */
+    int flags = fcntl(sfx_ctl.fifo_fd, F_GETFL, 0);
+    if (flags >= 0)
     {
-        perror("sfx socketpair");
-        return -1;
+        fcntl(sfx_ctl.fifo_fd, F_SETFL, flags | O_NONBLOCK);
     }
 
-    mixer_pid = fork();
-    if (mixer_pid < 0)
-    {
-        perror("sfx fork mixer");
-        close(sockets[0]);
-        close(sockets[1]);
-        return -1;
-    }
-    if (mixer_pid == 0)
-    {
-        close(sockets[0]);
-        mixer_process(sockets[1], sounds);
-    }
+    sfx_busy_until_ms = 0;
+    sfx_busy_priority = 0;
+    sfx_launched = 0;
 
-    close(sockets[1]);
-    int flags = fcntl(sockets[0], F_GETFL, 0);
-    if (flags < 0 || fcntl(sockets[0], F_SETFL, flags | O_NONBLOCK) < 0)
+    /* 预热：让 mplayer 常驻等 loadfile，第一次出音不用再等进程启动。
+     * 如果这版 mplayer 不支持空转，进程会自己退出，
+     * 第一次 sfx_play 检测到不在运行会带文件重新启动，不影响使用。 */
+    if (sfx_launch(-1) == 0)
     {
-        perror("sfx set non-blocking");
-        close(sockets[0]);
-        kill(mixer_pid, SIGTERM);
-        waitpid(mixer_pid, NULL, 0);
-        mixer_pid = -1;
-        return -1;
+        sfx_launched = 1;
     }
-    event_fd = sockets[0];
+    sfx_ready = 1;
     return 0;
 }
 
 void sfx_play(sfx_id_t id)
 {
-    if (event_fd < 0 || id < 0 || id >= SFX_COUNT)
+    long long now;
+    char cmd[400];
+
+    if (!sfx_ready || id < 0 || id >= SFX_COUNT || sfx_path[id][0] == '\0')
     {
         return;
     }
 
-    unsigned char command = (unsigned char)id;
-    if (send(event_fd, &command, sizeof(command), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 &&
-        errno != EAGAIN && errno != EWOULDBLOCK && !sound_errors_reported)
+    now = sfx_now_ms();
+    if (now - sfx_last_ms[id] < SFX_DEBOUNCE_MS)
     {
-        perror("sfx send event");
-        sound_errors_reported = 1;
+        return;                                  /* 同一音效去抖 */
     }
+    if (now < sfx_busy_until_ms && sfx_priority[id] < sfx_busy_priority)
+    {
+        return;                                  /* 保护正在响的重要音效 */
+    }
+    sfx_last_ms[id] = now;
+
+    if (!sfx_launched || !MPlayer_Alive(&sfx_ctl))
+    {
+        /* 播放器没起来/已退出：和 Music_StartTrack 一样直接带文件启动 */
+        if (sfx_launch((int)id) != 0)
+        {
+            fprintf(stderr, "音效：启动 mplayer 失败（详见 %s）\n", SFX_LOG);
+            return;
+        }
+    }
+    else
+    {
+        /* 常用路径：不重启进程，只发 loadfile 切换音效 */
+        snprintf(cmd, sizeof(cmd), "loadfile \"%s\"\n", sfx_path[id]);
+        if (MPlayer_Send(&sfx_ctl, cmd) != 0 && sfx_launch((int)id) != 0)
+        {
+            fprintf(stderr, "音效：切换音效失败（详见 %s）\n", SFX_LOG);
+            return;
+        }
+    }
+
+    sfx_busy_priority = sfx_priority[id];
+    sfx_busy_until_ms = now + (sfx_duration_ms[id] < SFX_PROTECT_MS
+                               ? sfx_duration_ms[id] : SFX_PROTECT_MS);
 }
 
 void sfx_shutdown(void)
 {
-    if (event_fd >= 0)
+    if (!sfx_ready)
     {
-        unsigned char command = SFX_STOP_COMMAND;
-        if (send(event_fd, &command, sizeof(command), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 &&
-            errno != EAGAIN && errno != EWOULDBLOCK)
-        {
-            perror("sfx send stop");
-        }
-        close(event_fd);
-        event_fd = -1;
+        return;
     }
-
-    if (mixer_pid > 0)
-    {
-        int status;
-        int finished = 0;
-        for (int i = 0; i < 50; i++)
-        {
-            pid_t result = waitpid(mixer_pid, &status, WNOHANG);
-            if (result == mixer_pid || (result < 0 && errno == ECHILD))
-            {
-                finished = 1;
-                break;
-            }
-            if (result < 0 && errno != EINTR)
-            {
-                perror("sfx waitpid");
-                finished = 1;
-                break;
-            }
-            struct timespec delay = { 0, 10000000L };
-            nanosleep(&delay, NULL);
-        }
-        if (!finished)
-        {
-            if (kill(mixer_pid, SIGTERM) != 0 && errno != ESRCH)
-            {
-                perror("sfx terminate mixer");
-            }
-            while (waitpid(mixer_pid, &status, 0) < 0 && errno == EINTR)
-            {
-            }
-        }
-        mixer_pid = -1;
-    }
-
-    for (int i = 0; i < SFX_COUNT; i++)
-    {
-        free(sounds[i].samples);
-        sounds[i].samples = NULL;
-        sounds[i].sample_count = 0;
-    }
+    MPlayer_Close(&sfx_ctl);
+    sfx_ready = 0;
+    sfx_launched = 0;
+    sfx_busy_until_ms = 0;
+    sfx_busy_priority = 0;
+    memset(sfx_last_ms, 0, sizeof(sfx_last_ms));
 }

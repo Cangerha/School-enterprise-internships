@@ -21,8 +21,8 @@ typedef enum
     SFX_COUNT
 } sfx_id_t;
 
-/* Starts the non-blocking sound mixer. WAV files are read from /root/project/sfx
- * or assets/sfx when running from the project directory. */
+/* 启动基于 mplayer（slave/FIFO）的音效播放，WAV 从 /root/project/sfx
+ * 或项目目录下的 assets/sfx 读取；播放过程非阻塞。 */
 int sfx_init(void);
 void sfx_play(sfx_id_t id);
 void sfx_shutdown(void);
