@@ -10,13 +10,13 @@
 #define PICTURE_COUNT 3 // 相册图片数量：1.bmp ~ 3.bmp
 #define GRID_TOP 60     // 九宫格顶部标题栏高度
 
-// 扫光效果参数
-#define SHINE_BAND_HALF_WIDTH 70    // 光带半宽（像素）
+// 扫光效果参数（偏慢扫光 + 宽柔和光带，营造沉稳质感）
+#define SHINE_BAND_HALF_WIDTH 90    // 光带半宽（像素）
 #define SHINE_BASE_BRIGHTNESS 110   // 文字基础亮度（0~255）
 #define SHINE_SLANT 4               // 光带倾斜程度（每SHINE_SLANT行水平偏移1像素）
-#define SHINE_FRAME_COUNT 60        // 一次扫光的帧数
-#define SHINE_DURATION_MS 1000      // 一次扫光的时长
-#define SHINE_HOLD_MS 200           // 扫光结束后正常显示的时长
+#define SHINE_FRAME_COUNT 120       // 一次扫光的帧数（保持约60fps的顺滑度）
+#define SHINE_DURATION_MS 2000      // 一次扫光的时长
+#define SHINE_HOLD_MS 400           // 扫光结束后正常显示的时长
 
 // 屏幕方向（已经过上下翻转）的ARGB像素缓存
 static int bmp_argb2[LCD_WIDTH * LCD_HEIGHT];
@@ -121,7 +121,7 @@ static void picture_shine_render(int *addr, int sweep_x, int shine_color)
     for (int y = 0; y < LCD_HEIGHT; y++)
     {
         // 光带略微倾斜，y方向每SHINE_SLANT行水平偏移1像素
-        int center = sweep_x + (y - LCD_HEIGHT / 2) / SHINE_SLANT;
+        int center = sweep_x - (y - LCD_HEIGHT / 2) / SHINE_SLANT;
 
         for (int x = 0; x < LCD_WIDTH; x++)
         {

@@ -60,7 +60,7 @@ int picture_bmp_shine_wait_touch(char *pathname, int rounds, int shine_color, in
 
 // 主界面与菜单页面进入时的扫光效果
 #define PAGE_SHINE_COLOR 0xFFD700
-#define PAGE_SHINE_ROUNDS 2
+#define PAGE_SHINE_ROUNDS 1
 int Get_Touch_Data(int *x, int *y);
 int Get_Touch_Swipe(void);
 int Get_Touch_Gesture(void);
