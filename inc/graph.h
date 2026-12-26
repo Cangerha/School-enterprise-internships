@@ -28,6 +28,8 @@ void graph_exit(void);
 int graph_width(void);
 int graph_height(void);
 int graph_ready(void);
+uint32_t *graph_buffer(void);
+int graph_stride(void);
 
 /* 基础操作 */
 void graph_clear(uint32_t color);

@@ -78,6 +78,17 @@ static int picture_bmp_load(char *pathname)
     return 0;
 }
 
+//读取BMP到调用者提供的像素缓冲（登录页壁纸等动态页面使用）
+int picture_bmp_read(char *pathname, int *pixels)
+{
+    if(picture_bmp_load(pathname) != 0)
+    {
+        return -1;
+    }
+    memcpy(pixels, bmp_argb2, sizeof(bmp_argb2));
+    return 0;
+}
+
 int picture_bmp_show(char *pathname)
 {
     // 1.读取图片数据

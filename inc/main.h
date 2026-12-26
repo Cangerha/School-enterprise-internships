@@ -52,15 +52,19 @@ typedef struct
 
 // 函数声明
 int picture_bmp_show(char *pathname);
+int picture_bmp_read(char *pathname, int *pixels);
 int picture_bmp_shine(char *pathname, int rounds);
 // 扫光重载：可自定义光带颜色（0xRRGGBB，传0沿用像素自身颜色）
 int picture_bmp_shine_color(char *pathname, int rounds, int shine_color);
 // 显示页面并播放扫光，同时等待一次点击：扫光期间触摸立即响应，点击后立即停止扫光
 int picture_bmp_shine_wait_touch(char *pathname, int rounds, int shine_color, int *x, int *y);
 
-// 主界面与菜单页面进入时的扫光效果（浅色页面下为白色文字扫光）
-#define PAGE_SHINE_COLOR 0xFFFFFF
-#define PAGE_SHINE_ROUNDS 1
+// 主界面与菜单页面进入时的扫光效果
+#define PAGE_SHINE_COLOR 0xFFD700
+#define PAGE_SHINE_ROUNDS 2
+// 开机动画（组员 A）与登录页（密码/九点手势共用 password.txt）
+int boot_animation_play(void);
+int login_run(const char *password_path);
 int Get_Touch_Data(int *x, int *y);
 int Get_Touch_Swipe(void);
 int Get_Touch_Gesture(void);
