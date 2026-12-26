@@ -54,7 +54,7 @@
 ├─ bin/main                 编译产物（本地构建后生成/部署）
 ```
 
-> `music/`（mp3）与 `video/`（avi）文件较大，不放在仓库中，部署时复制到开发板 `/root/project/music/` 与 `/root/project/video/`（当前板端 `music/` 有 `1.mp3`、`chuha.mp3`、`Delacey - Dream It Possible.mp3`、`Jam - 七月上.mp3`、`K.Williams - 菊次郎的夏天.mp3`、`纯音乐 - A Little Story.mp3` 共 6 首；`video/` 有 `1.avi`~`4.avi`）。
+> `music/`（mp3）与 `video/`（avi）文件较大，不放在仓库中，部署时复制到开发板 `/root/project/music/` 与 `/root/project/video/`（当前板端 `music/` 有 `1.mp3`、`chuha.mp3`、`Delacey - Dream It Possible.mp3`、`Jam - 七月上.mp3`、`K.Williams - 菊次郎的夏天.mp3`、`纯音乐 - A Little Story.mp3`、`不得不哈.mp3`、`蓝莲哈.mp3` 共 8 首；`video/` 有 `1.avi`~`4.avi`）。
 
 ## 开发与编译环境
 
@@ -92,7 +92,7 @@
 
 ## 当前状态与已知问题
 
-- 已完成并上板验证：新开机动画（HUAWEI→HarmonyOS 动画，约 6.2 秒）、登录壁纸时钟/农历日期、上滑解锁、6 位数字密码（含错误抖动/密码错误提示）、九点手势解锁与手势退出、页面金色扫光且触摸即时响应；动态图库（16 张分页九宫格/单图查看/双击放大/拖动/返回/自然排序/多分辨率 BMP）；音乐（动态中文界面、真实进度、进度条拖动、暂停冻结、暂停中拖动、循环模式、音量记忆、动态列表、自动下一首，当前板端 6 首含中文文件名）；视频（等比黑边显示、进度条拖动、快退/快进 5 秒、倍速、全屏、旋转、暂停、动态列表、音量记忆、自动下一部）；华容道双缓冲（解决闪屏）与游戏入口、新版 mplayer 音效逻辑
+- 已完成并上板验证：新开机动画（HUAWEI→HarmonyOS 动画，约 6.2 秒）、登录壁纸时钟/农历日期、上滑解锁、6 位数字密码（含错误抖动/密码错误提示）、九点手势解锁与手势退出、页面金色扫光且触摸即时响应；动态图库（16 张分页九宫格/单图查看/双击放大/拖动/返回/自然排序/多分辨率 BMP）；音乐（动态中文界面、真实进度、进度条拖动、暂停冻结、暂停中拖动、循环模式、音量记忆、动态列表、自动下一首，当前板端 8 首含中文文件名）；视频（等比黑边显示、进度条拖动、快退/快进 5 秒、倍速、全屏、旋转、暂停、动态列表、音量记忆、自动下一部）；华容道双缓冲（解决闪屏）与游戏入口、新版 mplayer 音效逻辑
 - 说明：视频居中/黑边使用 `scale+expand` 滤镜实现（避免此板 mplayer fbdev 大偏移 `-geometry` 不生效）；暂停/继续使用 `SIGSTOP/SIGCONT`（此版 mplayer FIFO `pause` 不能冻结进度）
 - 登录密码当前为演示值 `123456`（`/root/project/password.txt`，可自行修改为任意 6 位数字）；手势图案与密码数字对应（九点从左到右、从上到下对应 1~9）
 - 游戏音效：`sfx.c` 复用 `mplayer_ctl.c`，常驻 1 个 `mplayer -slave -idle` 进程，通过 FIFO 发 `loadfile` 切换 `assets/sfx/*.wav`；音量用 `volume 100 1`，播放日志 `/tmp/sfx_mplayer.log`（找不到 `mplayer` 时音效不发声，不影响游戏画面与返回）
