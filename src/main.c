@@ -79,9 +79,7 @@ int main()
 {
     setvbuf(stdout,NULL,_IONBF,0);//日志实时输出，方便调试与演示
 
-    //0.开机动画（文字扫光）
-    picture_bmp_shine("/root/project/boot1.bmp",1);
-    picture_bmp_shine("/root/project/boot2.bmp",1);
+    //0.开机动画：由组员 A 负责实现，待其合入后在此调用
 
     //0.登录界面
     if(picture_bmp_show("/root/project/login.bmp") != 0)
