@@ -5,8 +5,18 @@
 #include "draw.h"
 #include "ui_touch.h"
 #include "ui_hit.h"
+#include "ui_style.h"
 #include "strutil.h"
 #include "gallery.h"
+
+// 界面资源（BMP 贴图，由 UiStyle 绘制）
+#define UI_GALLERY_BACK    "/root/project/ui/gallery/ui_gallery_back.bmp"
+#define UI_GALLERY_BAR     "/root/project/ui/gallery/ui_gallery_bar.bmp"
+#define UI_GALLERY_GRID_BG "/root/project/ui/gallery/ui_gallery_grid_bg.bmp"
+#define UI_GALLERY_LIGHT_BG "/root/project/ui/common/ui_light_bg.bmp"
+#define UI_GALLERY_ZOOM_TAG "/root/project/ui/gallery/ui_gallery_zoom_tag.bmp"
+#define UI_LIST_PREV_OFF   "/root/project/ui/common/ui_list_prev_off.bmp"
+#define UI_LIST_NEXT_OFF   "/root/project/ui/common/ui_list_next_off.bmp"
 
 #ifndef GALLERY_DIR
 #define GALLERY_DIR   "/root/project/photos"
@@ -17,11 +27,12 @@
 #define VIEW_AREA_W   800
 #define VIEW_AREA_H   448
 #define GRID_PAGE_SIZE 9
-#define COLOR_BG      0x000000
-#define COLOR_TEXT    0xFFFFFF
-#define COLOR_DIM     0xAAAAAA
-#define COLOR_LINE    0x505050
-#define COLOR_ERR     0xFF4040
+// 浅色 Fluent 主题配色
+#define COLOR_BG      0xF4F7FC
+#define COLOR_TEXT    0x1F1F1F
+#define COLOR_DIM     0x605E5C
+#define COLOR_LINE    0xDCE5F0
+#define COLOR_ERR     0xC42B1C
 
 typedef struct
 {
@@ -391,34 +402,35 @@ static void gallery_zoom_at_point(const GalleryImage *img,int tx,int ty,int *pan
 
 static void gallery_draw_back_button(void)
 {
-    Draw_Rect(680,6,114,40,0x202A38);
-    Draw_Outline(680,6,114,40,2,COLOR_TEXT);
-    Draw_TextCenter(737,18,"返回",1,COLOR_TEXT);
+    // 胶囊形“返回”按钮贴图（含箭头，位于触摸热区 680~799, 6~49 内）
+    UiStyle_DrawImage(UI_GALLERY_BACK,684,6);
 }
 
 static void gallery_draw_info(int idx,int total,const char *name,int zoomed)
 {
     char prefix[32];
     char short_name[256];
-    char line[512];
-    const char *suffix;
-    int prefix_w, suffix_w, name_max;
+    int x, name_max;
 
-    Draw_Rect(0,448,800,32,0x10141C);
-    Draw_Rect(0,448,800,2,0x506080);
+    // 底部信息条贴图（右侧已内置“双击放大 2 倍”提示）
+    UiStyle_DrawImage(UI_GALLERY_BAR,0,448);
 
-    snprintf(prefix,sizeof(prefix),"%d/%d  ",idx + 1,total);
-    suffix = zoomed ? "  [放大2倍]" : "";
-    prefix_w = Draw_TextWidth(prefix,1);
-    suffix_w = Draw_TextWidth(suffix,1);
-    name_max = 780 - prefix_w - suffix_w;
+    // 张数序号用字形图集绘制，文件名由点阵字库绘制
+    snprintf(prefix,sizeof(prefix),"%d/%d",idx + 1,total);
+    UiStyle_DrawNumber(prefix,14,458,UI_COLOR_ACCENT);
+    x = 14 + UiStyle_NumberWidth(prefix) + 8;
+    name_max = (zoomed ? 540 : 680) - x;
     if(name_max < 16)
     {
         name_max = 16;
     }
     Draw_Truncate(short_name,sizeof(short_name),name,name_max,1);
-    snprintf(line,sizeof(line),"%s%s%s",prefix,short_name,suffix);
-    Draw_Text(10,456,line,1,0xE6E6E6);
+    Draw_Text(x,456,short_name,1,UI_COLOR_INK);
+    if(zoomed)
+    {
+        // “放大 2 倍”状态贴图
+        UiStyle_DrawImage(UI_GALLERY_ZOOM_TAG,544,450);
+    }
 }
 
 //显示一条提示界面并等待点击右上角返回
@@ -426,13 +438,16 @@ static void gallery_message_screen(int touch_fd,const char *title,const char *de
 {
     UiTouchEvent ev;
 
-    Draw_Clear(COLOR_BG);
-    Draw_TextCenter(400,180,title,2,COLOR_TEXT);
+    if(UiStyle_DrawImage(UI_GALLERY_LIGHT_BG,0,0) != 0)
+    {
+        Draw_Clear(COLOR_BG);
+    }
+    Draw_TextCenter(400,176,title,2,COLOR_TEXT);
     if(detail != NULL)
     {
         char detail_short[512];
-        Draw_Truncate(detail_short,sizeof(detail_short),detail,760,1);
-        Draw_TextCenter(400,230,detail_short,1,COLOR_DIM);
+        Draw_Truncate(detail_short,sizeof(detail_short),detail,700,1);
+        Draw_TextCenter(400,236,detail_short,1,COLOR_DIM);
     }
     gallery_draw_back_button();
     Draw_BlitFull();
@@ -656,30 +671,30 @@ static void gallery_draw_grid(int page)
     int pages = (gallery_total + GRID_PAGE_SIZE - 1) / GRID_PAGE_SIZE;
     char title[64];
 
+    static const int cell_x0[3] = { 0, 266, 532 };
+    static const int cell_w[3] = { 266, 266, 268 };
+
     if(pages < 1)
     {
         pages = 1;
     }
-    Draw_Clear(COLOR_BG);
+    // 背景资源：顶部栏（上一页/下一页/返回胶囊）+ 3x3 白色圆角缩略图卡片
+    if(UiStyle_DrawBackground(UI_GALLERY_GRID_BG) != 0)
+    {
+        Draw_Clear(COLOR_BG);
+    }
+    snprintf(title,sizeof(title),"%d/%d",page + 1,pages);
+    UiStyle_DrawNumber(title,346,25,COLOR_TEXT);
+    if(page <= 0)
+    {
+        UiStyle_DrawImage(UI_LIST_PREV_OFF,16,8);
+    }
+    if(page + 1 >= pages)
+    {
+        UiStyle_DrawImage(UI_LIST_NEXT_OFF,566,8);
+    }
 
-    //顶部栏：上一页 | 标题 | 下一页 | 返回
-    Draw_Rect(0,0,800,60,0x101828);
-    Draw_Rect(0,60,800,2,COLOR_LINE);
-    Draw_Rect(120,0,2,60,COLOR_LINE);
-    Draw_Rect(560,0,2,60,COLOR_LINE);
-    Draw_Rect(660,0,2,60,COLOR_LINE);
-    snprintf(title,sizeof(title),"图片 %d/%d",page + 1,pages);
-    Draw_TextCenter(340,22,title,1,COLOR_TEXT);
-    Draw_TextCenter(60,22,"上一页",1,page > 0 ? COLOR_TEXT : 0x555555);
-    Draw_TextCenter(610,22,"下一页",1,page + 1 < pages ? COLOR_TEXT : 0x555555);
-    Draw_TextCenter(730,22,"返回",1,COLOR_TEXT);
-
-    //3x3 格子分隔线（列 0~265/266~531/532~799，行 60~199/200~339/340~479）
-    Draw_Rect(266,60,2,420,COLOR_LINE);
-    Draw_Rect(532,60,2,420,COLOR_LINE);
-    Draw_Rect(0,200,800,2,COLOR_LINE);
-    Draw_Rect(0,340,800,2,COLOR_LINE);
-
+    // 3x3 缩略图：画到卡片内缩 11px 的圆角区域内（244x118）
     for(int i = 0; i < GRID_PAGE_SIZE; i++)
     {
         int idx = page * GRID_PAGE_SIZE + i;
@@ -689,19 +704,18 @@ static void gallery_draw_grid(int page)
         }
         int col = i % 3;
         int row = i / 3;
-        int cell_x = col == 0 ? 0 : (col == 1 ? 266 : 534);
-        int cell_w = col == 0 ? 264 : (col == 1 ? 264 : 264);
-        int cell_y = 62 + row * 140;
+        int inner_x = cell_x0[col] + (cell_w[col] - 244) / 2;
+        int inner_y = 60 + row * 140 + 11;
 
         GalleryImage img;
         if(gallery_load(gallery_files[idx],&img) == 0)
         {
-            gallery_draw_image(&img,cell_x,cell_y,cell_w,136,1.0,0,0);
+            gallery_draw_image(&img,inner_x,inner_y,244,118,1.0,0,0);
             gallery_free(&img);
         }
         else
         {
-            Draw_TextCenter(cell_x + cell_w / 2,cell_y + 64,"打不开",1,COLOR_ERR);
+            Draw_TextCenter(inner_x + 122,inner_y + 51,"打不开",1,COLOR_ERR);
         }
     }
 

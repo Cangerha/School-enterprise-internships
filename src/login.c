@@ -11,7 +11,7 @@
 
 #define LOGIN_BG_COLOR 0x00151B2B
 #define LOGIN_BG_ALPHA 94
-#define LOGIN_BG_PATH "/root/project/login_picture.bmp"
+#define LOGIN_BG_PATH "/root/project/login/login_picture.bmp"
 #define LOGIN_WHITE 0x00FFFFFF
 #define LOGIN_BLUE 0x008FD3FF
 #define LOGIN_RED 0x00FF5268

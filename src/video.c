@@ -7,8 +7,20 @@
 #include "draw.h"
 #include "ui_touch.h"
 #include "ui_hit.h"
+#include "ui_style.h"
 #include "strutil.h"
 #include "mplayer_ctl.h"
+
+// 界面资源（BMP 贴图，由 UiStyle 绘制）
+#define UI_VIDEO_BAR_PAUSE "/root/project/ui/video/ui_video_bar_pause.bmp"
+#define UI_VIDEO_BAR_PLAY  "/root/project/ui/video/ui_video_bar_play.bmp"
+#define UI_VIDEO_FILL      "/root/project/ui/video/ui_video_progress_fill.bmp"
+#define UI_VIDEO_KNOB      "/root/project/ui/video/ui_video_progress_knob.bmp"
+#define UI_VIDEO_ROTATE_TAG "/root/project/ui/video/ui_video_rotate_tag.bmp"
+#define UI_VIDEO_LIST_BG   "/root/project/ui/video/ui_video_list_bg.bmp"
+#define UI_LIST_SEL        "/root/project/ui/common/ui_list_sel.bmp"
+#define UI_LIST_PREV_OFF   "/root/project/ui/common/ui_list_prev_off.bmp"
+#define UI_LIST_NEXT_OFF   "/root/project/ui/common/ui_list_next_off.bmp"
 
 #define MAX_VIDEO 30
 #define VIDEO_DIR "/root/project/video"
@@ -374,36 +386,44 @@ static void Video_DrawUI(double display_pos,double length,int dragging)
     char t1[24];
     char t2[24];
     char name[64];
-    const char *labels[12];
     int fill_w = 0;
+    int knob_x;
+
+    (void)dragging;
 
     if(video_fullscreen)
     {
         return;
     }
 
-    Draw_Clear(0x000000);
+    // 底栏资源：播放中显示“暂停”按钮，暂停/未播放显示“播放”按钮（含“音量/倍速”文字与全部图标按钮）
+    if(UiStyle_DrawImage(video_state == 1 ? UI_VIDEO_BAR_PAUSE : UI_VIDEO_BAR_PLAY,0,VIDEO_BAR_Y) != 0)
+    {
+        Draw_Clear(0xF4F7FC);
+    }
 
-    //第一行：序号+文件名；右侧音量与倍速（旋转时附加 ROT）
+    //第一行：序号（字形图集）+ 文件名（动态文字）；右侧音量与倍速数值
     if(video_count > 0)
     {
-        Video_ShortName(name,sizeof(name),video_list[video_current],500);
+        snprintf(buf,sizeof(buf),"%02d/%02d",video_current + 1,video_count);
+        Video_ShortName(name,sizeof(name),video_list[video_current],520);
     }
     else
     {
+        strcpy(buf,"00/00");
         strcpy(name,"-");
     }
-    snprintf(buf,sizeof(buf),"%02d/%02d  %s",video_current + 1,video_count,name);
-    Draw_Text(10,343,buf,1,0xF0F0F0);
+    UiStyle_DrawNumber(buf,14,346,UI_COLOR_INK);
+    Draw_Text(64,344,name,1,UI_COLOR_INK);
+
+    snprintf(buf,sizeof(buf),"%d%%",video_volume);
+    UiStyle_DrawNumber(buf,639,346,UI_COLOR_SUB);
+    snprintf(buf,sizeof(buf),"%.1fX",video_speed);
+    UiStyle_DrawNumber(buf,719,346,UI_COLOR_SUB);
     if(video_rotate)
     {
-        snprintf(buf,sizeof(buf),"音量 %d%%  %.1fX 旋转",video_volume,video_speed);
+        UiStyle_DrawImage(UI_VIDEO_ROTATE_TAG,752,340);
     }
-    else
-    {
-        snprintf(buf,sizeof(buf),"音量 %d%%  %.1fX",video_volume,video_speed);
-    }
-    Draw_TextRight(790,343,buf,1,0xE0E0E0);
 
     //第二行：进度条 + 时间
     if(length > 0.0)
@@ -418,57 +438,29 @@ static void Video_DrawUI(double display_pos,double length,int dragging)
         }
         fill_w = (int)((double)VIDEO_PROGRESS_W * display_pos / length);
     }
-    Draw_Rect(VIDEO_PROGRESS_X,VIDEO_PROGRESS_Y,VIDEO_PROGRESS_W,VIDEO_PROGRESS_H,0x303030);
+    if(fill_w > VIDEO_PROGRESS_W)
+    {
+        fill_w = VIDEO_PROGRESS_W;
+    }
     if(fill_w > 0)
     {
-        Draw_Rect(VIDEO_PROGRESS_X,VIDEO_PROGRESS_Y,fill_w,VIDEO_PROGRESS_H,0xE6E6E6);
+        UiStyle_DrawImageClipX(UI_VIDEO_FILL,VIDEO_PROGRESS_X,VIDEO_PROGRESS_Y,fill_w);
     }
-    Draw_Outline(VIDEO_PROGRESS_X - 2,VIDEO_PROGRESS_Y - 2,VIDEO_PROGRESS_W + 4,VIDEO_PROGRESS_H + 4,1,0x808080);
-    if(dragging)
+    knob_x = VIDEO_PROGRESS_X + fill_w;
+    if(knob_x < VIDEO_PROGRESS_X)
     {
-        int kx = VIDEO_PROGRESS_X + fill_w;
-        if(kx > VIDEO_PROGRESS_X + VIDEO_PROGRESS_W - 4)
-        {
-            kx = VIDEO_PROGRESS_X + VIDEO_PROGRESS_W - 4;
-        }
-        Draw_Rect(kx,VIDEO_PROGRESS_Y - 4,4,VIDEO_PROGRESS_H + 8,0xFFFFFF);
+        knob_x = VIDEO_PROGRESS_X;
     }
+    if(knob_x > VIDEO_PROGRESS_X + VIDEO_PROGRESS_W)
+    {
+        knob_x = VIDEO_PROGRESS_X + VIDEO_PROGRESS_W;
+    }
+    UiStyle_DrawImage(UI_VIDEO_KNOB,knob_x - 12,VIDEO_PROGRESS_Y + VIDEO_PROGRESS_H / 2 - 12);
+
     Draw_FormatTime(t1,sizeof(t1),(int)display_pos);
     Draw_FormatTime(t2,sizeof(t2),(int)(length + 0.5));
     snprintf(buf,sizeof(buf),"%s / %s",t1,t2);
-    Draw_Text(572,362,buf,1,0xE6E6E6);
-
-    //按钮分隔线
-    Draw_Rect(0,379,800,2,0x505050);
-    Draw_Rect(0,430,800,2,0x505050);
-    for(int vx = 133; vx < 800; vx += 133)
-    {
-        Draw_Rect(vx,380,1,100,0x505050);
-    }
-
-    labels[0] = "上一部";
-    labels[1] = "下一部";
-    labels[2] = (video_state == 1) ? "暂停" : "播放";
-    labels[3] = "快退5秒";
-    labels[4] = "快进5秒";
-    labels[5] = "全屏";
-    labels[6] = "音量-";
-    labels[7] = "音量+";
-    labels[8] = "倍速";
-    labels[9] = "旋转";
-    labels[10] = "列表";
-    labels[11] = "退出";
-    for(int i = 0; i < 12; i++)
-    {
-        int row = i / 6;
-        int col = i % 6;
-        int bx = col * 133;
-        int bw = (col == 5) ? 135 : 133;
-        int by = 380 + row * 50;
-        Draw_Rect(bx + 1,by + 1,bw - 2,48,0x181C24);
-        Draw_Outline(bx,by,bw,50,1,0x506080);
-        Draw_TextCenter(bx + bw / 2,by + 9,labels[i],2,0xFFFFFF);
-    }
+    UiStyle_DrawNumber(buf,572,362,UI_COLOR_SUB);
 
     Draw_BlitRect(0,VIDEO_BAR_Y,800,VIDEO_BAR_H);
 }
@@ -497,17 +489,20 @@ static int Video_List_Show(int *page_ptr)
     while(1)
     {
         char title[64];
-        Draw_Clear(0x000000);
-        Draw_Rect(0,0,800,60,0x101828);
-        Draw_Rect(0,60,800,2,0x505050);
-        Draw_Rect(120,0,2,60,0x505050);
-        Draw_Rect(560,0,2,60,0x505050);
-        Draw_Rect(660,0,2,60,0x505050);
-        snprintf(title,sizeof(title),"视频列表 %d/%d",page + 1,pages);
-        Draw_TextCenter(340,22,title,1,0xFFFFFF);
-        Draw_TextCenter(60,22,"上一页",1,page > 0 ? 0xFFFFFF : 0x555555);
-        Draw_TextCenter(610,22,"下一页",1,page + 1 < pages ? 0xFFFFFF : 0x555555);
-        Draw_TextCenter(730,22,"返回",1,0xFFFFFF);
+        if(UiStyle_DrawBackground(UI_VIDEO_LIST_BG) != 0)
+        {
+            Draw_Clear(0xF4F7FC);
+        }
+        snprintf(title,sizeof(title),"%d/%d",page + 1,pages);
+        UiStyle_DrawNumber(title,361,25,UI_COLOR_INK);
+        if(page <= 0)
+        {
+            UiStyle_DrawImage(UI_LIST_PREV_OFF,16,8);
+        }
+        if(page + 1 >= pages)
+        {
+            UiStyle_DrawImage(UI_LIST_NEXT_OFF,566,8);
+        }
 
         for(int row = 0; row < VIDEO_LIST_ROWS; row++)
         {
@@ -517,19 +512,17 @@ static int Video_List_Show(int *page_ptr)
             {
                 break;
             }
-            char line[512];
+            char idxbuf[16];
             char name[480];
-            Video_ShortName(name,sizeof(name),video_list[idx],660);
-            snprintf(line,sizeof(line),"%02d  %s",idx + 1,name);
-            Draw_Text(24,row_y + 27,line,1,idx == video_current ? 0x00E080 : 0xFFFFFF);
-            if(idx == video_current)
+            int selected = (idx == video_current);
+            if(selected)
             {
-                Draw_Outline(6,row_y + 4,788,62,2,0x00CC66);
+                UiStyle_DrawImage(UI_LIST_SEL,8,row_y + 5);
             }
-        }
-        for(int ly = 130; ly < 480; ly += 70)
-        {
-            Draw_Rect(0,ly,800,1,0x303030);
+            snprintf(idxbuf,sizeof(idxbuf),"%02d",idx + 1);
+            UiStyle_DrawNumber(idxbuf,26,row_y + 29,selected ? UI_COLOR_ACCENT : UI_COLOR_SUB);
+            Video_ShortName(name,sizeof(name),video_list[idx],700);
+            Draw_Text(62,row_y + 27,name,1,selected ? UI_COLOR_ACCENT : UI_COLOR_INK);
         }
         Draw_BlitFull();
 

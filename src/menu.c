@@ -18,7 +18,7 @@ int tools_menu_run(void)
     {
         if(show_shine)
         {
-            if(picture_bmp_shine_wait_touch("/root/project/tools.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
+            if(picture_bmp_shine_wait_touch("/root/project/menu/tools.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
             {
                 printf("实用工具菜单显示失败了\n");
                 return -1;
@@ -74,7 +74,7 @@ int picture_menu_run(void)
     {
         if(show_shine)
         {
-            if(picture_bmp_shine_wait_touch("/root/project/picture_menu.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
+            if(picture_bmp_shine_wait_touch("/root/project/menu/picture_menu.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
             {
                 printf("图片菜单显示失败了\n");
                 return -1;
@@ -130,7 +130,7 @@ int game_menu_run(void)
     {
         if(show_shine)
         {
-            if(picture_bmp_shine_wait_touch("/root/project/games.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
+            if(picture_bmp_shine_wait_touch("/root/project/menu/games.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
             {
                 printf("游戏菜单显示失败了\n");
                 return -1;

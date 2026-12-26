@@ -7,8 +7,7 @@
 
 #define LCD_WIDTH 800
 #define LCD_HEIGHT 480
-#define PICTURE_COUNT 3 // 相册图片数量：1.bmp ~ 3.bmp
-#define GRID_TOP 60     // 九宫格顶部标题栏高度
+#define PICTURE_COUNT 3 // 幻灯片素材数量：/root/project/slideshow/1.bmp ~ 3.bmp
 
 // 扫光效果参数（偏慢扫光 + 宽柔和光带，营造沉稳质感）
 #define SHINE_BAND_HALF_WIDTH 90    // 光带半宽（像素）
@@ -727,7 +726,7 @@ int picture_bmp_browse_from(int start_num)
     }
 
     // 进入浏览界面先显示当前序号的图片
-    sprintf(buf, "/root/project/%d.bmp", num);
+    sprintf(buf, "/root/project/slideshow/%d.bmp", num);
     if (picture_bmp_show(buf) != 0)
     {
         printf("相册图片显示失败了：%s\n", buf);
@@ -750,7 +749,7 @@ int picture_bmp_browse_from(int start_num)
             {
                 num = 1;
             }
-            sprintf(buf, "/root/project/%d.bmp", num); // 拼接路径名
+            sprintf(buf, "/root/project/slideshow/%d.bmp", num); // 拼接路径名
             if (picture_bmp_show(buf) != 0)            // 显示图片
             {
                 printf("相册图片显示失败了：%s\n", buf);
@@ -765,7 +764,7 @@ int picture_bmp_browse_from(int start_num)
             {
                 num = PICTURE_COUNT;
             }
-            sprintf(buf, "/root/project/%d.bmp", num); // 拼接路径名
+            sprintf(buf, "/root/project/slideshow/%d.bmp", num); // 拼接路径名
             if (picture_bmp_show(buf) != 0)            // 显示图片
             {
                 printf("相册图片显示失败了：%s\n", buf);
@@ -786,155 +785,4 @@ int picture_bmp_browse_from(int start_num)
 int picture_bmp_browse(void)
 {
     return picture_bmp_browse_from(1);
-}
-
-// 在帧缓冲里填充一个矩形区域（用于清空九宫格格子）
-static void picture_fill_rect(int *addr, int x0, int y0, int w, int h, int color)
-{
-    for (int y = y0; y < y0 + h; y++)
-    {
-        for (int x = x0; x < x0 + w; x++)
-        {
-            addr[y * LCD_WIDTH + x] = color;
-        }
-    }
-}
-
-// 把第num张图片缩小后画到九宫格的指定格子里
-static int picture_grid_draw_one(int *addr, int num, int cell_x0, int cell_y0, int cell_w, int cell_h)
-{
-    char path[128];
-
-    sprintf(path, "/root/project/%d.bmp", num);
-    if (access(path, F_OK) != 0) // 图片不存在则跳过，保留空格子
-    {
-        return 0;
-    }
-    if (picture_bmp_load(path) != 0) // 加载到 bmp_argb2
-    {
-        return -1;
-    }
-
-    // 保持宽高比缩放：以格子高度为基准计算宽度
-    int dst_w = LCD_WIDTH * cell_h / LCD_HEIGHT;
-    int dst_h = cell_h;
-    if (dst_w > cell_w) // 宽度超出格子时再按宽度缩放
-    {
-        dst_w = cell_w;
-        dst_h = LCD_HEIGHT * cell_w / LCD_WIDTH;
-    }
-    int off_x = cell_x0 + (cell_w - dst_w) / 2;
-    int off_y = cell_y0 + (cell_h - dst_h) / 2;
-
-    // 先清空格子，再把缩略图按比例采样写入帧缓冲
-    picture_fill_rect(addr, cell_x0, cell_y0, cell_w, cell_h, 0);
-    for (int y = 0; y < dst_h; y++)
-    {
-        int src_y = y * LCD_HEIGHT / dst_h;
-        for (int x = 0; x < dst_w; x++)
-        {
-            int src_x = x * LCD_WIDTH / dst_w;
-            addr[(off_y + y) * LCD_WIDTH + off_x + x] = bmp_argb2[src_y * LCD_WIDTH + src_x];
-        }
-    }
-
-    return 0;
-}
-
-// 把所有相册图片缩略图画进当前显示的九宫格底图
-static int picture_grid_draw_thumbs(void)
-{
-    int lcd_fd = open("/dev/fb0", O_RDWR);
-    if (lcd_fd == -1)
-    {
-        printf("打开LCD文件失败了\n");
-        return -1;
-    }
-
-    int *addr = (int *)mmap(NULL, LCD_WIDTH * LCD_HEIGHT * 4, PROT_READ | PROT_WRITE, MAP_SHARED, lcd_fd, 0);
-    if (addr == MAP_FAILED)
-    {
-        printf("内存映射失败了\n");
-        close(lcd_fd);
-        return -1;
-    }
-
-    for (int i = 0; i < PICTURE_COUNT; i++)
-    {
-        int col = i % 3;
-        int row = i / 3;
-        int cell_x0;
-        int cell_w;
-        if (col == 0)
-        {
-            cell_x0 = 0;
-            cell_w = 266;
-        }
-        else if (col == 1)
-        {
-            cell_x0 = 266;
-            cell_w = 266;
-        }
-        else
-        {
-            cell_x0 = 532;
-            cell_w = 268;
-        }
-        int cell_y0 = GRID_TOP + row * 140;
-
-        if (picture_grid_draw_one(addr, i + 1, cell_x0, cell_y0, cell_w, 140) != 0)
-        {
-            printf("第%d张缩略图绘制失败了\n", i + 1);
-        }
-    }
-
-    munmap(addr, LCD_WIDTH * LCD_HEIGHT * 4);
-    close(lcd_fd);
-
-    return 0;
-}
-
-// 多图预览：九宫格缩略图页面，点击图片进入全屏查看，点返回回到图片菜单
-int picture_bmp_grid(void)
-{
-    int x = 0;
-    int y = 0;
-    char path[128];
-
-    while (1) // 循环显示九宫格，查看大图回来后会重新绘制
-    {
-        if (picture_bmp_show("/root/project/grid.bmp") != 0)
-        {
-            printf("九宫格界面显示失败了\n");
-            return -1;
-        }
-        if (picture_grid_draw_thumbs() != 0)
-        {
-            printf("九宫格缩略图显示失败了\n");
-            return -1;
-        }
-        if (Get_Touch_Data(&x, &y) != 0)
-        {
-            return -1;
-        }
-
-        int zone = Ui_PictureGrid_Zone(x, y);
-        if (zone == 9) // 顶部右侧：返回按钮
-        {
-            printf("退出多图预览\n");
-            break;
-        }
-        else if (zone >= 0 && zone < PICTURE_COUNT) // 点击了有图片的格子
-        {
-            int num = zone + 1;
-            sprintf(path, "/root/project/%d.bmp", num);
-            if (access(path, F_OK) == 0)
-            {
-                printf("查看第%d张图片\n", num);
-                picture_bmp_browse_from(num);
-            }
-        }
-    }
-
-    return 0;
 }

@@ -7,8 +7,25 @@
 #include "draw.h"
 #include "ui_touch.h"
 #include "ui_hit.h"
+#include "ui_style.h"
 #include "strutil.h"
 #include "mplayer_ctl.h"
+
+// 界面资源（BMP 贴图，由 UiStyle 绘制）
+#define UI_MUSIC_BG           "/root/project/ui/music/ui_music_bg.bmp"
+#define UI_MUSIC_BTN_PLAY     "/root/project/ui/music/ui_music_btn_play.bmp"
+#define UI_MUSIC_STATUS_PLAY  "/root/project/ui/music/ui_music_status_play.bmp"
+#define UI_MUSIC_STATUS_PAUSE "/root/project/ui/music/ui_music_status_pause.bmp"
+#define UI_MUSIC_STATUS_STOP  "/root/project/ui/music/ui_music_status_stop.bmp"
+#define UI_MUSIC_FILL         "/root/project/ui/music/ui_music_progress_fill.bmp"
+#define UI_MUSIC_KNOB         "/root/project/ui/music/ui_music_progress_knob.bmp"
+#define UI_MUSIC_MODE_SEQ     "/root/project/ui/music/ui_music_mode_seq.bmp"
+#define UI_MUSIC_MODE_SINGLE  "/root/project/ui/music/ui_music_mode_single.bmp"
+#define UI_MUSIC_MODE_RAND    "/root/project/ui/music/ui_music_mode_rand.bmp"
+#define UI_MUSIC_LIST_BG      "/root/project/ui/music/ui_music_list_bg.bmp"
+#define UI_LIST_SEL           "/root/project/ui/common/ui_list_sel.bmp"
+#define UI_LIST_PREV_OFF      "/root/project/ui/common/ui_list_prev_off.bmp"
+#define UI_LIST_NEXT_OFF      "/root/project/ui/common/ui_list_next_off.bmp"
 
 #define MAX_MUSIC 50
 #define MUSIC_DIR "/root/project/music"
@@ -239,50 +256,63 @@ static void Music_DrawUI(double display_pos,double length,int dragging)
     char t1[24];
     char t2[24];
     char name[64];
-    const char *status;
-    const char *mode_text;
-    const char *labels[8];
+    const char *status_patch;
+    const char *mode_patch;
     int fill_w = 0;
+    int knob_x;
 
-    Draw_Clear(0x000000);
+    (void)dragging;
 
-    if(music_state == 0)
+    // 背景资源（含进度条轨道、“曲目/音量/模式”文字与 8 个图标按钮）
+    if(UiStyle_DrawBackground(UI_MUSIC_BG) != 0)
     {
-        status = "未播放";
+        Draw_Clear(0xF4F7FC);
     }
-    else if(music_state == 1)
+
+    // 右上角状态标签（贴图）
+    if(music_state == 1)
     {
-        status = "播放中";
+        status_patch = UI_MUSIC_STATUS_PLAY;
+    }
+    else if(music_state == 2)
+    {
+        status_patch = UI_MUSIC_STATUS_PAUSE;
     }
     else
     {
-        status = "已暂停";
+        status_patch = UI_MUSIC_STATUS_STOP;
+    }
+    UiStyle_DrawImage(status_patch,660,4);
+
+    // 播放/暂停按钮：背景默认“暂停”态，非播放中切换为“播放”贴图
+    if(music_state != 1)
+    {
+        UiStyle_DrawImage(UI_MUSIC_BTN_PLAY,200,110);
     }
 
-    //第1行：曲目序号 + 播放状态
+    // 第1行：曲目序号（“曲目”文字已烘焙在背景中，数字用字形图集绘制）
     if(music_count > 0)
     {
-        snprintf(buf,sizeof(buf),"曲目 %d/%d",music_current + 1,music_count);
+        snprintf(buf,sizeof(buf),"%d/%d",music_current + 1,music_count);
     }
     else
     {
-        snprintf(buf,sizeof(buf),"曲目 0/0");
+        strcpy(buf,"0/0");
     }
-    Draw_Text(12,8,buf,1,0xF0F0F0);
-    Draw_TextRight(788,8,status,1,music_state == 1 ? 0x7CFC8C : (music_state == 2 ? 0xFFD070 : 0xAAAAAA));
+    UiStyle_DrawNumber(buf,50,11,UI_COLOR_SUB);
 
-    //第2行：曲目文件名（中文/英文/数字均可）
+    // 第2行：曲目文件名（动态内容，由 16px 点阵字库绘制）
     if(music_count > 0)
     {
-        Music_ShortName(name,sizeof(name),music_list[music_current],760);
+        Music_ShortName(name,sizeof(name),music_list[music_current],600);
     }
     else
     {
         strcpy(name,"-");
     }
-    Draw_Text(12,30,name,1,0xCCCCCC);
+    Draw_Text(16,30,name,1,UI_COLOR_INK);
 
-    //进度条
+    // 进度条：填充贴图 + 圆形滑块
     if(length > 0.0)
     {
         if(display_pos < 0.0)
@@ -295,64 +325,49 @@ static void Music_DrawUI(double display_pos,double length,int dragging)
         }
         fill_w = (int)((double)MUSIC_PROGRESS_W * display_pos / length);
     }
-    Draw_Rect(MUSIC_PROGRESS_X,MUSIC_PROGRESS_Y,MUSIC_PROGRESS_W,MUSIC_PROGRESS_H,0x303030);
+    if(fill_w > MUSIC_PROGRESS_W)
+    {
+        fill_w = MUSIC_PROGRESS_W;
+    }
     if(fill_w > 0)
     {
-        Draw_Rect(MUSIC_PROGRESS_X,MUSIC_PROGRESS_Y,fill_w,MUSIC_PROGRESS_H,0xE6E6E6);
+        UiStyle_DrawImageClipX(UI_MUSIC_FILL,MUSIC_PROGRESS_X,MUSIC_PROGRESS_Y,fill_w);
     }
-    Draw_Outline(MUSIC_PROGRESS_X - 2,MUSIC_PROGRESS_Y - 2,MUSIC_PROGRESS_W + 4,MUSIC_PROGRESS_H + 4,1,0x808080);
-    if(dragging)
+    knob_x = MUSIC_PROGRESS_X + fill_w;
+    if(knob_x < MUSIC_PROGRESS_X)
     {
-        int kx = MUSIC_PROGRESS_X + fill_w;
-        if(kx > MUSIC_PROGRESS_X + MUSIC_PROGRESS_W - 4)
-        {
-            kx = MUSIC_PROGRESS_X + MUSIC_PROGRESS_W - 4;
-        }
-        Draw_Rect(kx,MUSIC_PROGRESS_Y - 4,4,MUSIC_PROGRESS_H + 8,0xFFFFFF);
+        knob_x = MUSIC_PROGRESS_X;
     }
+    if(knob_x > MUSIC_PROGRESS_X + MUSIC_PROGRESS_W)
+    {
+        knob_x = MUSIC_PROGRESS_X + MUSIC_PROGRESS_W;
+    }
+    UiStyle_DrawImage(UI_MUSIC_KNOB,knob_x - 16,MUSIC_PROGRESS_Y + MUSIC_PROGRESS_H / 2 - 16);
 
-    //时间 + 音量 + 循环模式
+    // 时间（字形图集）
     Draw_FormatTime(t1,sizeof(t1),(int)display_pos);
     Draw_FormatTime(t2,sizeof(t2),(int)(length + 0.5));
     snprintf(buf,sizeof(buf),"%s / %s",t1,t2);
-    Draw_Text(12,84,buf,1,0xE0E0E0);
+    UiStyle_DrawNumber(buf,20,82,UI_COLOR_SUB);
+
+    // 音量数值（“音量”文字已烘焙在背景中）
+    snprintf(buf,sizeof(buf),"%d%%",music_volume);
+    UiStyle_DrawNumber(buf,662,82,UI_COLOR_SUB);
+
+    // 循环模式文字贴图（“模式”文字已烘焙在背景中）
     if(music_mode == 0)
     {
-        mode_text = "顺序";
+        mode_patch = UI_MUSIC_MODE_SEQ;
     }
     else if(music_mode == 1)
     {
-        mode_text = "单曲";
+        mode_patch = UI_MUSIC_MODE_SINGLE;
     }
     else
     {
-        mode_text = "随机";
+        mode_patch = UI_MUSIC_MODE_RAND;
     }
-    snprintf(buf,sizeof(buf),"音量 %d%%  模式 %s",music_volume,mode_text);
-    Draw_TextRight(788,84,buf,1,0xE0E0E0);
-
-    //分隔线
-    Draw_Rect(0,MUSIC_BTN_Y0 - 2,800,2,0x505050);
-
-    //2行x4列按钮（中文标签，scale=2 即 32 像素高）
-    labels[0] = "上一首";
-    labels[1] = (music_state == 1) ? "暂停" : "播放";
-    labels[2] = "下一首";
-    labels[3] = "模式";
-    labels[4] = "音量-";
-    labels[5] = "音量+";
-    labels[6] = "列表";
-    labels[7] = "退出";
-    for(int i = 0; i < 8; i++)
-    {
-        int row = i / 4;
-        int col = i % 4;
-        int bx = col * MUSIC_BTN_COL_W;
-        int by = MUSIC_BTN_Y0 + row * MUSIC_BTN_ROW_H;
-        Draw_Rect(bx + 2,by + 2,MUSIC_BTN_COL_W - 4,MUSIC_BTN_ROW_H - 4,0x181C24);
-        Draw_Outline(bx,by,MUSIC_BTN_COL_W,MUSIC_BTN_ROW_H,2,0x506080);
-        Draw_TextCenter(bx + MUSIC_BTN_COL_W / 2,by + (MUSIC_BTN_ROW_H - 32) / 2,labels[i],2,0xFFFFFF);
-    }
+    UiStyle_DrawImage(mode_patch,740,78);
 
     Draw_BlitFull();
 }
@@ -381,17 +396,20 @@ static int Music_List_Show(int *page_ptr)
     while(1)
     {
         char title[64];
-        Draw_Clear(0x000000);
-        Draw_Rect(0,0,800,60,0x101828);
-        Draw_Rect(0,60,800,2,0x505050);
-        Draw_Rect(120,0,2,60,0x505050);
-        Draw_Rect(560,0,2,60,0x505050);
-        Draw_Rect(660,0,2,60,0x505050);
-        snprintf(title,sizeof(title),"音乐列表 %d/%d",page + 1,pages);
-        Draw_TextCenter(340,22,title,1,0xFFFFFF);
-        Draw_TextCenter(60,22,"上一页",1,page > 0 ? 0xFFFFFF : 0x555555);
-        Draw_TextCenter(610,22,"下一页",1,page + 1 < pages ? 0xFFFFFF : 0x555555);
-        Draw_TextCenter(730,22,"返回",1,0xFFFFFF);
+        if(UiStyle_DrawBackground(UI_MUSIC_LIST_BG) != 0)
+        {
+            Draw_Clear(0xF4F7FC);
+        }
+        snprintf(title,sizeof(title),"%d/%d",page + 1,pages);
+        UiStyle_DrawNumber(title,361,25,UI_COLOR_INK);
+        if(page <= 0)
+        {
+            UiStyle_DrawImage(UI_LIST_PREV_OFF,16,8);
+        }
+        if(page + 1 >= pages)
+        {
+            UiStyle_DrawImage(UI_LIST_NEXT_OFF,566,8);
+        }
 
         for(int row = 0; row < MUSIC_LIST_ROWS; row++)
         {
@@ -401,19 +419,17 @@ static int Music_List_Show(int *page_ptr)
             {
                 break;
             }
-            char line[512];
+            char idxbuf[16];
             char name[480];
-            Music_ShortName(name,sizeof(name),music_list[idx],660);
-            snprintf(line,sizeof(line),"%02d  %s",idx + 1,name);
-            Draw_Text(24,row_y + 27,line,1,idx == music_current ? 0x00E080 : 0xFFFFFF);
-            if(idx == music_current)
+            int selected = (idx == music_current);
+            if(selected)
             {
-                Draw_Outline(6,row_y + 4,788,62,2,0x00CC66);
+                UiStyle_DrawImage(UI_LIST_SEL,8,row_y + 5);
             }
-        }
-        for(int ly = 130; ly < 480; ly += 70)
-        {
-            Draw_Rect(0,ly,800,1,0x303030);
+            snprintf(idxbuf,sizeof(idxbuf),"%02d",idx + 1);
+            UiStyle_DrawNumber(idxbuf,26,row_y + 29,selected ? UI_COLOR_ACCENT : UI_COLOR_SUB);
+            Music_ShortName(name,sizeof(name),music_list[idx],700);
+            Draw_Text(62,row_y + 27,name,1,selected ? UI_COLOR_ACCENT : UI_COLOR_INK);
         }
         Draw_BlitFull();
 

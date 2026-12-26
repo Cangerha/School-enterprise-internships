@@ -74,7 +74,6 @@ int picture_bmp_browse(void);
 
 // 相册与幻灯片（二级菜单使用）
 int picture_bmp_browse_from(int start_num);
-int picture_bmp_grid(void);
 void Play_Slideshow(void);
 
 // 帧缓冲局部绘制（音乐/视频进度条、列表高亮框使用，color 为 0xRRGGBB）

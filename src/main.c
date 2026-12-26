@@ -37,7 +37,7 @@ void Play_Slideshow(void)
     for(int num = 1; num <= 3 && interrupted == 0; num++)
     {
         char buf[64];
-        sprintf(buf,"/root/project/%d.bmp",num);
+        sprintf(buf,"/root/project/slideshow/%d.bmp",num);
         if(picture_bmp_show(buf) != 0)
         {
             printf("幻灯片图片显示失败了：%s\n",buf);
@@ -82,8 +82,8 @@ int main()
     //0.开机动画（组员 A 的新开机动画；失败时回退到旧文字扫光）
     if(boot_animation_play() != 0)
     {
-        picture_bmp_shine("/root/project/boot1.bmp",1);
-        picture_bmp_shine("/root/project/boot2.bmp",1);
+        picture_bmp_shine("/root/project/boot/boot1.bmp",1);
+        picture_bmp_shine("/root/project/boot/boot2.bmp",1);
     }
 
     //0.登录界面：壁纸时钟 + 上滑解锁 + 九点手势/6位数字密码（共用 password.txt）
@@ -100,7 +100,7 @@ int main()
     //  点击 Logo 或空白区域只保持当前界面继续等待点击，不重播扫光
     while(1)
     {
-        if(picture_bmp_shine_wait_touch("/root/project/main.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
+        if(picture_bmp_shine_wait_touch("/root/project/menu/main.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR,&x,&y) != 0)
         {
             printf("主界面显示失败了\n");
             return -1;
@@ -122,7 +122,7 @@ int main()
                 break;
             }
             //点击非按钮区域：保持主界面显示，直接等待下一次点击
-            if(picture_bmp_show("/root/project/main.bmp") != 0)
+            if(picture_bmp_show("/root/project/menu/main.bmp") != 0)
             {
                 printf("主界面显示失败了\n");
                 return -1;
