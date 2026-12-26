@@ -48,6 +48,24 @@ int Ui_MenuList_Zone(int x,int y)
     return (y - 86) / 76;
 }
 
+//实用工具菜单：右侧 4 行 + 底部独立相机按钮
+int Ui_ToolsMenu_Zone(int x,int y)
+{
+    if(ui_point_valid(x,y) == 0)
+    {
+        return -1;
+    }
+    if(x < 434 || x > 790)
+    {
+        return -1;
+    }
+    if(y >= 400 && y <= 467)
+    {
+        return 4;
+    }
+    return Ui_MenuList_Zone(x,y);
+}
+
 //游戏菜单（左侧视觉 + 右侧 3 行半透明按钮）：0 雷霆战机，1 华容道，2 返回，-1 无效
 int Ui_Games_Zone(int x,int y)
 {

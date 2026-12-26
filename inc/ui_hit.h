@@ -7,6 +7,8 @@ int Ui_Main_Zone(int x,int y);
 
 //二级菜单（左侧视觉 + 右侧 4 行按钮）：0~3 分别为第 1~4 行，-1 无效
 int Ui_MenuList_Zone(int x,int y);
+//实用工具菜单（含底部相机入口）：0 音乐 1 视频 2 图片 3 返回 4 相机，其余 -1
+int Ui_ToolsMenu_Zone(int x,int y);
 
 //游戏菜单（左侧视觉 + 右侧 3 行按钮）：0 雷霆战机，1 华容道，2 返回，-1 无效
 int Ui_Games_Zone(int x,int y);

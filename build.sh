@@ -18,4 +18,15 @@ rm -f bin/main bin/main.new
   fi
   mv bin/main.new bin/main
   ls -l bin/main
+  if [ -d camera ]; then
+    echo "=== compile camera ==="
+    if arm-linux-gcc -Wall -O2 camera/main.c camera/src/*.c -o bin/camera.new -I camera/inc -L camera/lib -lpthread -ljpeg -lapi_v4l2_arm1; then
+      echo "camera exit=0"
+      mv bin/camera.new bin/camera
+      ls -l bin/camera
+    else
+      echo "camera compile failed (optional module)"
+      rm -f bin/camera.new
+    fi
+  fi
 } > "$LOG" 2>&1

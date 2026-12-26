@@ -7,6 +7,18 @@
 #include "gallery.h"
 #include "ui_hit.h"
 #include "process_manager.h"
+#include <stdlib.h>
+#include <unistd.h>
+
+//相机独立子进程入口：设置共享库/ffmpeg路径后 exec 相机程序
+static int menu_camera_task(void)
+{
+    setenv("CAMERA_FFMPEG","/root/project/ffmpeg",1);
+    setenv("LD_LIBRARY_PATH","/root/project/lib:/root/project/ffmpeg_lib:/lib:/usr/lib",1);
+    execl("/root/project/camera","camera","/root/project/photos","/root/project/video",(char *)NULL);
+    perror("启动相机失败");
+    return -1;
+}
 
 //把图片相关功能包成独立后台任务入口
 static int menu_gallery_view_task(void)
@@ -51,7 +63,7 @@ int tools_menu_run(void)
             return -1;
         }
 
-        zone = Ui_MenuList_Zone(x,y);
+        zone = Ui_ToolsMenu_Zone(x,y);
         if(zone == 0)//第1行：音乐
         {
             printf("进入音乐界面\n");
@@ -74,6 +86,12 @@ int tools_menu_run(void)
         {
             printf("返回主界面\n");
             break;
+        }
+        else if(zone == 4)//底部：相机
+        {
+            printf("进入相机界面\n");
+            if(AppTask_Run("相机",menu_camera_task) == 1) return 1;
+            show_shine = 1;
         }
     }
 
