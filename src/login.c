@@ -129,12 +129,13 @@ static void login_draw_numeric(const char input[LOGIN_DIGIT_COUNT + 1], const ch
 {
     int sx = shake_offset;
     int error = message != NULL;
+    int input_len = (int)strlen(input);
     login_draw_background();
     //错误时把提示放到顶部标题位置（红色并随界面一起抖动），避免和底部数字 0 重叠
     Draw_TextCenter(400 + sx, 92, error ? "密码错误，请重试" : "请输入密码", 1, error ? LOGIN_RED : LOGIN_WHITE);
     for(int i = 0; i < LOGIN_DIGIT_COUNT; i++) {
         int x = 285 + i * 46 + sx;
-        if(input[i] != '\0') login_circle(x, 70, 8, error ? LOGIN_RED : LOGIN_WHITE, 255);
+        if(i < input_len) login_circle(x, 70, 8, error ? LOGIN_RED : LOGIN_WHITE, 255);
         else login_circle_outline(x, 70, 8, LOGIN_WHITE);
     }
     for(int number = 1; number <= 9; number++) {
@@ -303,7 +304,7 @@ static int login_read_numeric(int fd, const char correct[LOGIN_DIGIT_COUNT + 1])
         }
         login_sleep_ms(1500);
         count = 0;
-        input[0] = '\0';
+        memset(input, 0, sizeof(input));//清空全部输入位，避免残留导致上方圆点仍显示为实心
         UiTouch_Flush(fd);
         login_draw_numeric(input, NULL, 0, 1);
     }
