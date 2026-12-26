@@ -117,7 +117,7 @@ int main()
     //2.触摸屏：点击入口进入对应二级菜单，菜单返回后重新显示主界面
     while(1)
     {
-        if(picture_bmp_show("/root/project/main.bmp") != 0)
+        if(picture_bmp_shine_color("/root/project/main.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR) != 0)
         {
             printf("主界面显示失败了\n");
             return -1;

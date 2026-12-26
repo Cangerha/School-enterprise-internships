@@ -113,8 +113,8 @@ static long long picture_now_ms(void)
     return (long long)ts.tv_sec*1000 + ts.tv_nsec/1000000;
 }
 
-//根据光带位置渲染一帧扫光画面
-static void picture_shine_render(int *addr,int sweep_x)
+//根据光带位置渲染一帧扫光画面，shine_color为光带颜色（0xRRGGBB，传0表示沿用像素自身颜色）
+static void picture_shine_render(int *addr,int sweep_x,int shine_color)
 {
     for(int y = 0; y < LCD_HEIGHT; y++)
     {
@@ -130,7 +130,16 @@ static void picture_shine_render(int *addr,int sweep_x)
                 continue;
             }
 
-            int gain = SHINE_BASE_BRIGHTNESS;
+            //文字基础亮度
+            int r = ((color >> 16) & 0xFF)*SHINE_BASE_BRIGHTNESS/255;
+            int g = ((color >> 8) & 0xFF)*SHINE_BASE_BRIGHTNESS/255;
+            int b = (color & 0xFF)*SHINE_BASE_BRIGHTNESS/255;
+
+            //光带高亮颜色：未指定时使用像素自身颜色
+            int tr = (shine_color == 0) ? ((color >> 16) & 0xFF) : ((shine_color >> 16) & 0xFF);
+            int tg = (shine_color == 0) ? ((color >> 8) & 0xFF) : ((shine_color >> 8) & 0xFF);
+            int tb = (shine_color == 0) ? (color & 0xFF) : (shine_color & 0xFF);
+
             int dist = x - center;
             if(dist < 0)
             {
@@ -142,19 +151,19 @@ static void picture_shine_render(int *addr,int sweep_x)
                 //使用平滑曲线让光带边缘自然过渡
                 int t = (SHINE_BAND_HALF_WIDTH-dist)*255/SHINE_BAND_HALF_WIDTH;
                 int strength = t*t*(3*255-2*t)/(255*255);
-                gain = SHINE_BASE_BRIGHTNESS + (255-SHINE_BASE_BRIGHTNESS)*strength/255;
+                r = r + (tr-r)*strength/255;
+                g = g + (tg-g)*strength/255;
+                b = b + (tb-b)*strength/255;
             }
 
-            int r = ((color >> 16) & 0xFF)*gain/255;
-            int g = ((color >> 8) & 0xFF)*gain/255;
-            int b = (color & 0xFF)*gain/255;
             addr[y*LCD_WIDTH+x] = (r << 16) | (g << 8) | b;
         }
     }
 }
 
-//开机动画文字扫光效果，rounds表示扫光重复的次数
-int picture_bmp_shine(char *pathname,int rounds)
+//文字扫光效果（可自定义光带颜色），rounds表示扫光重复的次数，
+//shine_color为光带颜色（0xRRGGBB），传0表示沿用像素自身颜色
+int picture_bmp_shine_color(char *pathname,int rounds,int shine_color)
 {
     //1.读取图片数据
     if(picture_bmp_load(pathname) != 0)
@@ -197,7 +206,7 @@ int picture_bmp_shine(char *pathname,int rounds)
         {
             //4.计算当前帧光带位置并渲染到LCD
             int sweep_x = sweep_start + (sweep_end-sweep_start)*frame/(SHINE_FRAME_COUNT-1);
-            picture_shine_render(addr, sweep_x);
+            picture_shine_render(addr, sweep_x, shine_color);
 
             //5.控制帧间隔，使一次扫光接近SHINE_DURATION_MS
             long long deadline_ms = start_ms + (long long)SHINE_DURATION_MS*(frame+1)/SHINE_FRAME_COUNT;
@@ -218,6 +227,12 @@ int picture_bmp_shine(char *pathname,int rounds)
     close(lcd_fd);
 
     return 0;
+}
+
+//开机动画文字扫光效果（默认光带颜色），rounds表示扫光重复的次数
+int picture_bmp_shine(char *pathname,int rounds)
+{
+    return picture_bmp_shine_color(pathname, rounds, 0);
 }
 
 //在帧缓冲上填充一个矩形区域（用于进度条、列表高亮框等，color 为 0xRRGGBB）

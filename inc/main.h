@@ -53,6 +53,12 @@ typedef struct
 //函数声明
 int picture_bmp_show(char *pathname);
 int picture_bmp_shine(char *pathname,int rounds);
+//扫光重载：可自定义光带颜色（0xRRGGBB，传0沿用像素自身颜色）
+int picture_bmp_shine_color(char *pathname,int rounds,int shine_color);
+
+//主界面与菜单页面进入时的扫光效果
+#define PAGE_SHINE_COLOR 0xFFD700
+#define PAGE_SHINE_ROUNDS 2
 int Get_Touch_Data(int *x,int *y);
 int Get_Touch_Swipe(void);
 int Get_Touch_Gesture(void);

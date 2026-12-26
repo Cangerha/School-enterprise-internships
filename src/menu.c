@@ -15,7 +15,7 @@ int tools_menu_run(void)
 
     while(1)//循环显示菜单，子功能退出后回到这里
     {
-        if(picture_bmp_show("/root/project/tools.bmp") != 0)
+        if(picture_bmp_shine_color("/root/project/tools.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR) != 0)
         {
             printf("实用工具菜单显示失败了\n");
             return -1;
@@ -59,7 +59,7 @@ int picture_menu_run(void)
 
     while(1)//循环显示图片菜单，各功能退出后回到这里
     {
-        if(picture_bmp_show("/root/project/picture_menu.bmp") != 0)
+        if(picture_bmp_shine_color("/root/project/picture_menu.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR) != 0)
         {
             printf("图片菜单显示失败了\n");
             return -1;
@@ -103,7 +103,7 @@ int game_menu_run(void)
 
     while(1)//循环显示游戏菜单，游戏退出后回到这里
     {
-        if(picture_bmp_show("/root/project/games.bmp") != 0)
+        if(picture_bmp_shine_color("/root/project/games.bmp",PAGE_SHINE_ROUNDS,PAGE_SHINE_COLOR) != 0)
         {
             printf("游戏菜单显示失败了\n");
             return -1;
