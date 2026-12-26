@@ -79,37 +79,21 @@ int main()
 {
     setvbuf(stdout,NULL,_IONBF,0);//日志实时输出，方便调试与演示
 
-    //0.开机动画：由组员 A 负责实现，待其合入后在此调用
-
-    //0.登录界面
-    if(picture_bmp_show("/root/project/login.bmp") != 0)
+    //0.开机动画（组员 A 的新开机动画；失败时回退到旧文字扫光）
+    if(boot_animation_play() != 0)
     {
-        printf("登录界面显示失败了\n");
-        return -1;
+        picture_bmp_shine("/root/project/boot1.bmp",1);
+        picture_bmp_shine("/root/project/boot2.bmp",1);
     }
-    printf("请触摸屏幕登录\n");
+
+    //0.登录界面：壁纸时钟 + 上滑解锁 + 九点手势/6位数字密码（共用 password.txt）
     int x = 0,y = 0;
-    if(Get_Touch_Data(&x,&y) != 0)
+    if(login_run("/root/project/password.txt") != 0)
     {
+        printf("登录失败\n");
         return -1;
     }
-    printf("登录成功\n");
-
-    //0.手势滑动条
-    if(picture_bmp_show("/root/project/slide.bmp") != 0)
-    {
-        printf("手势滑动条显示失败了\n");
-        return -1;
-    }
-    printf("请从左向右滑动解锁\n");
-    if(Get_Touch_Swipe() != 1)
-    {
-        printf("手势滑动解锁失败\n");
-        return -1;
-    }
-
-    //密码锁接入点：组员 A 的密码锁完成后，在这里调用密码锁函数，
-    //解锁成功后再进入主界面（当前保留登录界面 + 左滑解锁流程）
+    printf("密码正确，登录成功\n");
 
     //1.主界面：左半屏“实用工具”，右半屏“游戏”
     //2.触摸屏：点击入口进入对应二级菜单，菜单返回后重新显示主界面

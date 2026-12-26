@@ -35,6 +35,16 @@ int graph_ready(void)
     return g_fb != NULL;
 }
 
+uint32_t *graph_buffer(void)
+{
+    return g_fb;
+}
+
+int graph_stride(void)
+{
+    return g_stride;
+}
+
 int graph_init(const char *fb_path)
 {
     const char *path = fb_path ? fb_path : "/dev/fb0";
