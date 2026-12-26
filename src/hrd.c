@@ -1345,6 +1345,12 @@ int hrd_run(void)
         fprintf(stderr, "华容道：初始化帧缓冲失败\n");
         return -1;
     }
+    if (graph_enable_double_buffer() != 0)
+    {
+        fprintf(stderr, "华容道：初始化离屏绘制缓冲失败\n");
+        graph_exit();
+        return -1;
+    }
 
     memset(&g, 0, sizeof(g));
     g.width = graph_width();
@@ -1366,6 +1372,7 @@ int hrd_run(void)
 
     int dirty = 1;
     int last_second = -1;
+    int result = 0;
 
     while (g_running)
     {
@@ -1394,6 +1401,12 @@ int hrd_run(void)
         if (dirty)
         {
             render(&touch);
+            if (graph_present() != 0)
+            {
+                fprintf(stderr, "华容道：提交画面失败\n");
+                result = -1;
+                break;
+            }
             dirty = 0;
         }
 
@@ -1407,7 +1420,7 @@ int hrd_run(void)
     }
     sfx_shutdown();
     graph_exit();
-    return 0;
+    return result;
 }
 
 #ifdef HRD_STANDALONE

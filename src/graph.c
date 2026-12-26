@@ -11,9 +11,12 @@
 #include <math.h>
 
 static uint32_t *g_fb = NULL;
+static uint32_t *g_front_fb = NULL;
+static uint32_t *g_back_buffer = NULL;
 static int g_width = 0;
 static int g_height = 0;
 static int g_stride = 0;       /* 每行像素数（可能大于宽度） */
+static int g_front_stride = 0;
 static int g_fd = -1;
 static size_t g_mmap_size = 0;
 
@@ -87,9 +90,11 @@ int graph_init(const char *fb_path)
     }
 
     g_fb = fb;
+    g_front_fb = fb;
     g_width = width;
     g_height = height;
     g_stride = stride;
+    g_front_stride = stride;
     g_fd = fd;
     g_mmap_size = size;
     return 0;
@@ -110,21 +115,74 @@ int graph_init_buffer(uint32_t *buffer, int width, int height)
     return 0;
 }
 
+int graph_enable_double_buffer(void)
+{
+    if (!g_front_fb || g_fd < 0 || g_fb != g_front_fb)
+    {
+        return -1;
+    }
+    if (g_back_buffer)
+    {
+        return 0;
+    }
+
+    uint32_t *buffer = (uint32_t *)calloc((size_t)g_height,
+                                           (size_t)g_width * sizeof(*buffer));
+    if (!buffer)
+    {
+        perror("allocate framebuffer back buffer");
+        return -1;
+    }
+
+    for (int y = 0; y < g_height; y++)
+    {
+        memcpy(buffer + (size_t)y * g_width,
+               g_front_fb + (size_t)y * g_front_stride,
+               (size_t)g_width * sizeof(*buffer));
+    }
+
+    g_back_buffer = buffer;
+    g_fb = buffer;
+    g_stride = g_width;
+    return 0;
+}
+
+int graph_present(void)
+{
+    if (!g_front_fb || !g_back_buffer || g_fb != g_back_buffer)
+    {
+        return -1;
+    }
+
+    for (int y = 0; y < g_height; y++)
+    {
+        memcpy(g_front_fb + (size_t)y * g_front_stride,
+               g_back_buffer + (size_t)y * g_width,
+               (size_t)g_width * sizeof(*g_back_buffer));
+    }
+    return 0;
+}
+
 void graph_exit(void)
 {
-    if (g_fd >= 0 && g_fb)
+    free(g_back_buffer);
+    g_back_buffer = NULL;
+
+    if (g_fd >= 0 && g_front_fb)
     {
-        munmap(g_fb, g_mmap_size);
+        munmap(g_front_fb, g_mmap_size);
     }
     if (g_fd >= 0)
     {
         close(g_fd);
     }
     g_fb = NULL;
+    g_front_fb = NULL;
     g_fd = -1;
     g_width = 0;
     g_height = 0;
     g_stride = 0;
+    g_front_stride = 0;
     g_mmap_size = 0;
 }
 

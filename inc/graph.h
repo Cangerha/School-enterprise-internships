@@ -20,6 +20,8 @@ typedef struct
 /* 初始化 / 释放 */
 int graph_init(const char *fb_path);            /* 打开 /dev/fb0 并映射，失败返回 -1 */
 int graph_init_buffer(uint32_t *buffer, int width, int height); /* 直接绘制到内存 */
+int graph_enable_double_buffer(void);             /* 启用离屏绘制 */
+int graph_present(void);                         /* 将完整画面提交到帧缓冲 */
 void graph_exit(void);
 
 /* 基础信息 */
