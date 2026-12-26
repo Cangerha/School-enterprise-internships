@@ -574,6 +574,30 @@ static void Video_Signal(int sig)
     raise(sig);
 }
 
+//从后台恢复时重新扫描视频目录，保证相机新录的 AVI 能出现在视频列表里
+static void Video_RescanAfterResume(void)
+{
+    int old_count = video_count;
+    Scan_Video();
+    if(video_count <= 0)
+    {
+        video_count = old_count;
+        return;
+    }
+    if(video_current >= video_count)
+    {
+        video_current = video_count - 1;
+    }
+    if(video_current < 0)
+    {
+        video_current = 0;
+    }
+    if(video_src_index >= video_count)
+    {
+        video_src_index = -1;
+    }
+}
+
 int video_run(void)
 {
     int touch_fd = -1;
@@ -722,6 +746,10 @@ int video_run(void)
                     video_background_restart = 1;
                     dragging = 0;
                     AppTask_BackgroundNow();
+                    UiTouch_Flush(touch_fd);//丢弃后台期间积压的触摸事件
+                    UiTouch_Reset();
+                    Video_RescanAfterResume();
+                    last_redraw_sec = -1;
                     need_redraw = 1;
                     continue;
                 }
@@ -953,6 +981,10 @@ int video_run(void)
                         printf("视频进入后台任务\n");
                         video_background_restart = 1;
                         AppTask_BackgroundNow();
+                        UiTouch_Flush(touch_fd);//丢弃后台期间积压的触摸事件
+                        UiTouch_Reset();
+                        Video_RescanAfterResume();
+                        last_redraw_sec = -1;
                         need_redraw = 1;
                     }
                 }

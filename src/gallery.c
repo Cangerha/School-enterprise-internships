@@ -485,6 +485,44 @@ static int gallery_view_step(GalleryImage *img,int *idx,int step,int touch_fd)
     return 0;
 }
 
+//从后台恢复时重新扫描相册：如果有新拍的照片，自动跳到第一张新增照片
+static int gallery_view_resume_sync(GalleryImage *img,int *idx,int *zoomed,int *pan_x,int *pan_y)
+{
+    int old_total = gallery_total;
+    gallery_scan();
+    if(gallery_total <= 0)
+    {
+        return -1;
+    }
+    int target = *idx;
+    if(gallery_total > old_total && old_total > 0)
+    {
+        target = old_total;//新增照片的第一张（相机刚拍的）
+    }
+    if(target >= gallery_total)
+    {
+        target = gallery_total - 1;
+    }
+    if(target < 0)
+    {
+        target = 0;
+    }
+    if(target != *idx)
+    {
+        GalleryImage next_img;
+        if(gallery_load(gallery_files[target],&next_img) == 0)
+        {
+            gallery_free(img);
+            *img = next_img;
+            *idx = target;
+            *zoomed = 0;
+            *pan_x = 0;
+            *pan_y = 0;
+        }
+    }
+    return 0;
+}
+
 //重画查看页（图片 + 返回按钮 + 底部信息条）
 static void gallery_view_paint(const GalleryImage *img,int idx,int total,int zoomed,int pan_x,int pan_y)
 {
@@ -651,6 +689,14 @@ int gallery_view_run(int start_index)
                     {
                         printf("图片进入后台任务\n");
                         AppTask_BackgroundNow();
+                        UiTouch_Flush(touch_fd);//丢弃后台期间积压的触摸事件
+                        UiTouch_Reset();
+                        if(gallery_view_resume_sync(&img,&idx,&zoomed,&pan_x,&pan_y) != 0)
+                        {
+                            gallery_free(&img);
+                            close(touch_fd);
+                            return 0;
+                        }
                         dirty = 1;
                         continue;
                     }
@@ -715,6 +761,14 @@ int gallery_view_run(int start_index)
                     {
                         printf("图片进入后台任务\n");
                         AppTask_BackgroundNow();
+                        UiTouch_Flush(touch_fd);//丢弃后台期间积压的触摸事件
+                        UiTouch_Reset();
+                        if(gallery_view_resume_sync(&img,&idx,&zoomed,&pan_x,&pan_y) != 0)
+                        {
+                            gallery_free(&img);
+                            close(touch_fd);
+                            return 0;
+                        }
                         dirty = 1;
                         continue;
                     }
@@ -785,6 +839,32 @@ static void gallery_draw_grid(int page)
     Draw_BlitFull();
 }
 
+//九宫格从后台恢复时重新扫描相册：有新照片则自动翻到最后一张所在页
+static void gallery_grid_resume_sync(int *page,int *pages)
+{
+    int old_total = gallery_total;
+    gallery_scan();
+    if(gallery_total <= 0)
+    {
+        *pages = 1;
+        *page = 0;
+        return;
+    }
+    *pages = (gallery_total + GRID_PAGE_SIZE - 1) / GRID_PAGE_SIZE;
+    if(gallery_total > old_total && old_total > 0)
+    {
+        *page = *pages - 1;
+    }
+    if(*page >= *pages)
+    {
+        *page = *pages - 1;
+    }
+    if(*page < 0)
+    {
+        *page = 0;
+    }
+}
+
 int gallery_grid_run(void)
 {
     int touch_fd;
@@ -853,6 +933,7 @@ int gallery_grid_run(void)
             swipe_up = 0;
             printf("图片进入后台任务\n");
             AppTask_BackgroundNow();
+            gallery_grid_resume_sync(&page,&pages);
             gallery_draw_grid(page);
             UiTouch_Flush(touch_fd);
             UiTouch_Reset();
@@ -864,6 +945,7 @@ int gallery_grid_run(void)
         {
             printf("图片进入后台任务\n");
             AppTask_BackgroundNow();
+            gallery_grid_resume_sync(&page,&pages);
             gallery_draw_grid(page);
             UiTouch_Flush(touch_fd);
             UiTouch_Reset();
@@ -889,6 +971,7 @@ int gallery_grid_run(void)
             if(idx < gallery_total)
             {
                 gallery_view_run(idx);
+                gallery_grid_resume_sync(&page,&pages);//查看页返回后重新同步相册（相机可能刚拍新照片）
                 UiTouch_Flush(touch_fd);//查看页使用独立触摸读取，回来后清掉残留事件
             }
         }
