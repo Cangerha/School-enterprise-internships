@@ -215,6 +215,24 @@ int Ui_Gallery_View_Back(int x,int y)
     return 0;
 }
 
+//图库查看页左右半屏点击切换：左半屏上一张(-1)、右半屏下一张(1)
+int Ui_Gallery_View_Side(int x,int y)
+{
+    if(ui_point_valid(x,y) == 0)
+    {
+        return 0;
+    }
+    if(y >= 448)//底部信息条不参与切换
+    {
+        return 0;
+    }
+    if(Ui_Gallery_View_Back(x,y))
+    {
+        return 0;
+    }
+    return x < SCREEN_WIDTH / 2 ? -1 : 1;
+}
+
 int Ui_PictureGrid_Zone(int x,int y)
 {
     if(ui_point_valid(x,y) == 0)

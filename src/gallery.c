@@ -27,6 +27,7 @@
 #define VIEW_AREA_W   800
 #define VIEW_AREA_H   448
 #define GRID_PAGE_SIZE 9
+#define DOUBLE_TAP_MS  380
 // 浅色 Fluent 主题配色
 #define COLOR_BG      0xF4F7FC
 #define COLOR_TEXT    0x1F1F1F
@@ -467,6 +468,22 @@ static void gallery_message_screen(int touch_fd,const char *title,const char *de
     }
 }
 
+//切换到相邻图片（step：-1 上一张，+1 下一张），失败时提示并返回 -1
+static int gallery_view_step(GalleryImage *img,int *idx,int step,int touch_fd)
+{
+    int next = (*idx + step + gallery_total) % gallery_total;
+    gallery_free(img);
+    if(gallery_load(gallery_files[next],img) != 0)
+    {
+        char detail[256];
+        snprintf(detail,sizeof(detail),"无法打开: %s",gallery_files[next]);
+        gallery_message_screen(touch_fd,"图片打不开",detail);
+        return -1;
+    }
+    *idx = next;
+    return 0;
+}
+
 //重画查看页（图片 + 返回按钮 + 底部信息条）
 static void gallery_view_paint(const GalleryImage *img,int idx,int total,int zoomed,int pan_x,int pan_y)
 {
@@ -500,6 +517,9 @@ int gallery_view_run(int start_index)
     long long last_tap_ms = -10000;
     int last_tap_x = 0;
     int last_tap_y = 0;
+    int pick_pending = 0;//单击切换等待双击窗口，窗口内无第二击才执行
+    int pick_step = 0;
+    long long pick_ms = 0;
     UiTouchEvent ev;
 
     gallery_scan();
@@ -547,10 +567,43 @@ int gallery_view_run(int start_index)
             dirty = 0;
         }
 
+        //单击切换的等待窗口已过且没有第二击：执行切换
+        if(pick_pending && gallery_now_ms() - pick_ms >= DOUBLE_TAP_MS)
+        {
+            pick_pending = 0;
+            last_tap_ms = -10000;
+            if(gallery_view_step(&img,&idx,pick_step,touch_fd) != 0)
+            {
+                gallery_free(&img);
+                close(touch_fd);
+                return 0;
+            }
+            dirty = 1;
+        }
+
         while(UiTouch_Read(touch_fd,&ev) == 1)
         {
             if(ev.type == UI_TOUCH_DOWN)
             {
+                //若这次按下不是双击的第二击，先执行等待中的单击切换
+                if(pick_pending)
+                {
+                    long long now = gallery_now_ms();
+                    int is_second = (now - last_tap_ms < DOUBLE_TAP_MS &&
+                                     abs(ev.x - last_tap_x) < 80 && abs(ev.y - last_tap_y) < 80);
+                    if(is_second == 0)
+                    {
+                        pick_pending = 0;
+                        last_tap_ms = -10000;
+                        if(gallery_view_step(&img,&idx,pick_step,touch_fd) != 0)
+                        {
+                            gallery_free(&img);
+                            close(touch_fd);
+                            return 0;
+                        }
+                        dirty = 1;
+                    }
+                }
                 down = 1;
                 down_x = ev.x;
                 down_y = ev.y;
@@ -603,9 +656,10 @@ int gallery_view_run(int start_index)
                         continue;
                     }
                     long long now = gallery_now_ms();
-                    if(now - last_tap_ms < 380 &&
+                    if(now - last_tap_ms < DOUBLE_TAP_MS &&
                        abs(ev.x - last_tap_x) < 80 && abs(ev.y - last_tap_y) < 80)
                     {
+                        pick_pending = 0;//确认双击，取消等待中的单击切换
                         if(zoomed == 0)//双击放大
                         {
                             zoomed = 1;
@@ -625,25 +679,29 @@ int gallery_view_run(int start_index)
                         last_tap_ms = now;
                         last_tap_x = ev.x;
                         last_tap_y = ev.y;
+                        if(zoomed == 0)
+                        {
+                            int side = Ui_Gallery_View_Side(ev.x,ev.y);//左半屏 -1，右半屏 1
+                            if(side != 0)
+                            {
+                                pick_pending = 1;
+                                pick_step = side;
+                                pick_ms = now;
+                            }
+                        }
                     }
                 }
-                else if(zoomed == 0)
+                else
+                {
+                    pick_pending = 0;
+                }
+                if(!is_tap && zoomed == 0)
                 {
                     if(abs(ddx) > abs(ddy) && abs(ddx) > 80)//左右滑动切换
                     {
-                        if(ddx < 0)
+                        if(gallery_view_step(&img,&idx,ddx < 0 ? 1 : -1,touch_fd) != 0)
                         {
-                            idx = (idx + 1) % gallery_total;
-                        }
-                        else
-                        {
-                            idx = (idx - 1 + gallery_total) % gallery_total;
-                        }
-                        if(gallery_load(gallery_files[idx],&img) != 0)
-                        {
-                            char detail[256];
-                            snprintf(detail,sizeof(detail),"无法打开: %s",gallery_files[idx]);
-                            gallery_message_screen(touch_fd,"图片打不开",detail);
+                            gallery_free(&img);
                             close(touch_fd);
                             return 0;
                         }

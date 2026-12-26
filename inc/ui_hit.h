@@ -39,4 +39,8 @@ int Ui_GalleryGrid_Zone(int x,int y);
 //图库查看页右上角返回按钮（680~799, 6~49），命中返回 1，否则 0
 int Ui_Gallery_View_Back(int x,int y);
 
+//图库查看页左右半屏点击切换（图片区域内，不含返回按钮与底部信息条）：
+//左半屏返回 -1（上一张），右半屏返回 1（下一张），其他区域返回 0
+int Ui_Gallery_View_Side(int x,int y);
+
 #endif
