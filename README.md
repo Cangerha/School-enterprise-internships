@@ -2,6 +2,19 @@
 
 基于 GEC6818 开发板（800×480 LCD、触摸屏、音频输出）实现的多功能嵌入式终端，采用课程讲授的初学者技术路线：C 语言、BMP 静态界面 + 帧缓冲 mmap、按坐标分区触摸判断、mplayer `-slave`/FIFO 播放音视频。
 
+## 技术栈
+
+- **硬件平台**：GEC6818 开发板（ARM 架构，800×480 LCD 帧缓冲 `/dev/fb0`、gslX680 触摸屏 `/dev/input/event0`、音频输出）
+- **开发语言**：C 语言（不依赖第三方 GUI 库）
+- **操作系统**：嵌入式 Linux（程序与资源部署在板端 `/root/project`）
+- **交叉编译**：`arm-linux-gcc 5.4.0`（Ubuntu 16.04 虚拟机）+ `build.sh` 一键构建
+- **图形显示**：Linux Framebuffer（`mmap` 映射 `/dev/fb0`）、24/32 位 BMP 解析、软件后备缓冲、16px 中英文点阵字库（UTF-8/GBK 解码）、alpha 贴图混合
+- **触摸交互**：Linux 输入子系统 `/dev/input/event0` 读取 `input_event`，实现坐标分区点击、滑动与多手势识别（DOWN/MOVE/UP）
+- **多媒体播放**：`mplayer 1.0rc2`（`-slave` + FIFO 控制、`-identify`/`ANS_*` 进度解析）、`SIGSTOP/SIGCONT` 暂停、wav 音效
+- **系统编程**：`fork/exec` 子进程管理、命名管道（FIFO）、POSIX 信号、文件 I/O、目录扫描、文件名自然排序
+- **板端连接与调试**：串口连接（UART 控制台，可在 Windows 用 PuTTY、Linux 用 minicom 登录板端终端）、telnet 通信（网络登录板端、传输与调试文件）
+- **开发工具**：VS Code、GNU Make/Shell、Git
+
 ## 功能一览
 
 - **开机动画与登录**：启动先播放 `boot_animation.c` 的开机动画（约 6.2 秒，HUAWEI→HarmonyOS 等动画，失败时回退 `boot/boot1.bmp`/`boot/boot2.bmp` 文字扫光）；随后进入新登录页——壁纸 + 时间/农历日期，上滑解锁进入密码页；密码页支持 6 位数字键盘（`password.txt`，当前演示密码 `123456`），点「手势」切换到九点手势页（九点对应数字 1~9，图案与密码一致即可解锁，如 1-2-3-4-5-6），「退出手势」可切回键盘
@@ -69,6 +82,7 @@
 ## 开发与编译环境
 
 - 开发板：GEC6818，LCD 800×480 32bpp `/dev/fb0`，触摸屏 `/dev/input/event0`（gslX680）
+- 板端连接：通过串口连接（UART 控制台）或 telnet 网络通信登录开发板进行调试与部署
 - 交叉编译器：`arm-linux-gcc 5.4.0`（Ubuntu 16.04 虚拟机）
 - 板端播放器：`mplayer 1.0rc2`（支持 `-slave`、`-input file=`、`-identify`）
 - 编译：`project/build.sh`（脚本内路径 `/mnt/hgfs/share/project` 如与本机不同请按实际修改）；生成 `bin/main`
@@ -80,7 +94,7 @@
 3. 确认 `/root/project/photos/` 下为相册图片，`/root/project/slideshow/` 下保留 `1.bmp~3.bmp` 供幻灯片使用；
 4. 确认 `/root/project/fonts/font16.bin` 存在（动态中文文件名与提示文本显示依赖该字库，缺失时中文会显示为 `?`）；
 5. `/root/project/music/` 放 mp3（文件名可为中文、英文或数字），`/root/project/video/` 放 avi，`/root/project/sfx/` 放游戏音效 wav（影音目录 `music/`、`video/` 与 `assets/` 中的资源子目录互不冲突）；
-6. 启动：`cd /root/project && ./main > /tmp/main.log 2>&1 &`；
+6. 启动：通过串口或 telnet 登录板端后执行 `cd /root/project && ./main > /tmp/main.log 2>&1 &`；
 7. 运行后会生成音量记忆文件 `.music_volume`、`.video_volume`，删除可恢复默认音量 100%。
 
 ## 操作说明
@@ -111,6 +125,6 @@
 
 ## 分工
 
-- 组员 A：开机动画、登录页/密码锁/九点手势、多手势触摸识别库
-- 组员 B：雷霆战机、华容道、游戏音效
-- 本人：主界面与两级菜单（含页面扫光触摸联动）、动态图库、音乐、视频、公共模块、模块整合与验证、文档/演示/打包
+- 韦同学：开机动画、登录页/密码锁/九点手势、多手势触摸识别库
+- 温同学：雷霆战机、华容道、游戏音效制作、UI设计与制作
+- 汤同学：主界面与两级菜单、动态图库、音乐、视频、公共模块、模块整合与验证、文档/演示/打包
