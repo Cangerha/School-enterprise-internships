@@ -1,7 +1,7 @@
 #include "main.h"
 #include "ui_touch.h"
 
-#define UI_TOUCH_QUEUE_SIZE 32
+#define UI_TOUCH_QUEUE_SIZE 128
 
 static UiTouchEvent touch_queue[UI_TOUCH_QUEUE_SIZE];
 static int queue_head = 0;
